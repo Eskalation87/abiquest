@@ -28,9 +28,15 @@ export const DEFAULT_AI: AIConfig = {
 export async function getAIConfig(): Promise<AIConfig> {
   return (await db.aiConfig.get('main')) ?? DEFAULT_AI;
 }
-export async function saveAIConfig(patch: Partial<AIConfig>) {
-  const cur = await getAIConfig();
-  await db.aiConfig.put({ ...cur, ...patch, id: 'main' });
+let saveQueue: Promise<unknown> = Promise.resolve();
+/** Änderungen nacheinander speichern, damit gleichzeitige Aufrufe sich nicht überschreiben. */
+export function saveAIConfig(patch: Partial<AIConfig>): Promise<void> {
+  const run = saveQueue.then(async () => {
+    const cur = await getAIConfig();
+    await db.aiConfig.put({ ...cur, ...patch, id: 'main' });
+  });
+  saveQueue = run.catch(() => {});
+  return run;
 }
 async function logUsage(e: UsageEntry) {
   const cfg = await getAIConfig();
@@ -116,9 +122,10 @@ const statusListeners = new Set<(t: string) => void>();
 export function onAIStatus(fn: (t: string) => void) { statusListeners.add(fn); return () => { statusListeners.delete(fn); }; }
 export function setAIStatus(t: string) { statusListeners.forEach((fn) => fn(t)); }
 
-async function geminiFetch(key: string, path: string, init?: RequestInit, timeoutMs = 20000) {
+async function geminiFetch(key: string, path: string, init?: RequestInit, timeoutMs = 20000, outer?: AbortSignal) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  outer?.addEventListener('abort', () => ctrl.abort());
   let r: Response;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let j: any;
@@ -126,15 +133,16 @@ async function geminiFetch(key: string, path: string, init?: RequestInit, timeou
     r = await fetch(`${GEMINI_BASE}/${path}`, { ...init, signal: ctrl.signal, headers: { 'content-type': 'application/json', 'x-goog-api-key': key } });
     j = await r.json().catch(() => ({}));
   } catch (e) {
+    if (outer?.aborted) throw new Error('abgebrochen');
     if (ctrl.signal.aborted) throw new Error(`Zeitüberschreitung – keine Antwort nach ${Math.round(timeoutMs / 1000)} s`);
     throw new Error(`nicht erreichbar (Internet/Netzwerk?): ${(e as Error).message}`);
   } finally { clearTimeout(timer); }
   if (!r.ok) {
     const msg: string = j.error?.message ?? `HTTP ${r.status}`;
     if (/API key not valid|API_KEY_INVALID/i.test(msg)) throw Object.assign(new Error('Gemini: Schlüssel ungültig – bitte neu aus aistudio.google.com kopieren.'), { fatal: true });
-    if (r.status === 429) throw new Error(`Gemini: Tageslimit/Kontingent erreicht (${msg.slice(0, 120)})`);
+    if (r.status === 429) throw Object.assign(new Error(`Gemini: Tageslimit/Kontingent erreicht (${msg.slice(0, 120)})`), { unavailable: /limit: 0\b/.test(msg) });
     if (r.status === 403) throw Object.assign(new Error(`Gemini: Zugriff verweigert (${msg.slice(0, 160)})`), { fatal: true });
-    throw new Error(`Gemini (${r.status}): ${msg.slice(0, 200)}`);
+    throw Object.assign(new Error(`Gemini (${r.status}): ${msg.slice(0, 200)}`), { unavailable: r.status === 404 });
   }
   return j;
 }
@@ -165,30 +173,67 @@ async function geminiModels(key: string): Promise<string[]> {
   return models;
 }
 
+async function geminiOnce(key: string, model: string, body: string, timeoutMs: number, signal?: AbortSignal): Promise<ChatResponse> {
+  const j = await geminiFetch(key, `models/${model}:generateContent`, { method: 'POST', body }, timeoutMs, signal);
+  const text = (j.candidates?.[0]?.content?.parts ?? []).filter((x: { thought?: boolean }) => !x.thought).map((x: { text?: string }) => x.text ?? '').join('');
+  if (!text) throw new Error(`keine Antwort (${j.candidates?.[0]?.finishReason ?? j.promptFeedback?.blockReason ?? 'leer'})`);
+  return { text, provider: 'gemini', model, inTok: j.usageMetadata?.promptTokenCount, outTok: j.usageMetadata?.candidatesTokenCount };
+}
+
+/**
+ * Gemini-Anfrage:
+ * 1. Zuletzt funktionierendes Modell direkt fragen (schnell).
+ * 2. Sonst mehrere Modelle gleichzeitig fragen und die erste Antwort nehmen; das Modell wird gemerkt.
+ * Dauerhaft nicht verfügbare Modelle (404, Kontingent 0) werden für diesen Schlüssel übersprungen.
+ */
 export async function geminiChat(key: string, req: ChatRequest, timeoutMs = 45000): Promise<ChatResponse> {
   const sys = req.messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
   const contents = req.messages.filter((m) => m.role !== 'system').map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
   const body = JSON.stringify({ ...(sys ? { systemInstruction: { parts: [{ text: sys }] } } : {}), contents, generationConfig: { temperature: req.temperature ?? 0.6 } });
+  const cfg = await getAIConfig();
+  const sameKey = cfg.geminiKey === key;
+  const blocked = new Set(sameKey ? cfg.geminiBlocked ?? [] : []);
+  const remembered = req.model || (sameKey ? cfg.geminiModel : undefined);
+  const errors: string[] = [];
+  const block = async (model: string) => {
+    blocked.add(model);
+    if (sameKey) await saveAIConfig({ geminiBlocked: [...blocked] });
+  };
+
+  if (remembered && !blocked.has(remembered)) {
+    try {
+      setAIStatus(`Frage ${remembered} …`);
+      return await geminiOnce(key, remembered, body, timeoutMs);
+    } catch (e) {
+      if ((e as { fatal?: boolean }).fatal) throw e;
+      if ((e as { unavailable?: boolean }).unavailable) await block(remembered);
+      errors.push(`${remembered}: ${(e as Error).message}`);
+    }
+  }
+
   let list: string[];
   try { list = await geminiModels(key); }
   catch (e) { if ((e as { fatal?: boolean }).fatal) throw e; list = ['gemini-flash-latest']; }
-  // Gewähltes Modell zuerst, dann die übrigen; bei Limit, 404 oder Überlastung das nächste.
-  const candidates = [...(req.model ? [req.model] : []), ...list.filter((m) => m !== req.model)].slice(0, 4);
-  const errors: string[] = [];
-  for (const model of candidates) {
-    try {
-      setAIStatus(`Frage ${model} …`);
-      const j = await geminiFetch(key, `models/${model}:generateContent`, { method: 'POST', body }, timeoutMs);
-      const text = (j.candidates?.[0]?.content?.parts ?? []).map((x: { text?: string }) => x.text ?? '').join('');
-      if (!text) throw new Error(`keine Antwort (${j.candidates?.[0]?.finishReason ?? j.promptFeedback?.blockReason ?? 'leer'})`);
-      return { text, provider: 'gemini', model, inTok: j.usageMetadata?.promptTokenCount, outTok: j.usageMetadata?.candidatesTokenCount };
-    } catch (e) {
-      if ((e as { fatal?: boolean }).fatal) throw e;
-      errors.push(`${model}: ${(e as Error).message}`);
-    }
+  const candidates = list.filter((m) => m !== remembered && !blocked.has(m)).slice(0, 4);
+  if (!candidates.length) throw new Error(errors.join(' | ') || 'Gemini: kein nutzbares Modell gefunden.');
+
+  setAIStatus(`Suche schnellstes Modell (${candidates.length} gleichzeitig) …`);
+  const stop = new AbortController();
+  const attempts = candidates.map((m) => geminiOnce(key, m, body, timeoutMs, stop.signal).catch(async (e) => {
+    if ((e as { unavailable?: boolean }).unavailable) await block(m);
+    errors.push(`${m}: ${(e as Error).message}`);
+    throw e;
+  }));
+  try {
+    const res = await Promise.any(attempts);
+    stop.abort(); // übrige Anfragen abbrechen
+    if (sameKey) await saveAIConfig({ geminiModel: res.model });
+    return res;
+  } catch (e) {
+    const fatal = (e as AggregateError).errors?.find((x: { fatal?: boolean }) => x?.fatal);
+    if (fatal) throw fatal;
+    throw new Error(errors.join(' | '));
   }
-  setAIStatus('');
-  throw new Error(errors.join(' | '));
 }
 
 async function geminiChatClean(key: string, req: ChatRequest) {

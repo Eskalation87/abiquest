@@ -59,3 +59,32 @@ describe('Gemini Zeitlimit', () => {
     await expect(geminiChat('KEY3', { messages: [{ role: 'user', content: 'x' }] }, 50)).rejects.toThrow(/Zeitüberschreitung/);
   });
 });
+
+describe('Gemini Modellwahl', () => {
+  it('merkt sich das funktionierende Modell und fragt es beim nächsten Mal direkt', async () => {
+    const { saveAIConfig, getAIConfig } = await import('./providers');
+    await saveAIConfig({ geminiKey: 'K9', geminiModel: undefined, geminiBlocked: [] });
+    // 3.8-flash nicht mehr verfügbar (404), 2.5-flash antwortet
+    const f = vi.fn((url: string) => {
+      if (url.includes('/models?')) return json(LIST);
+      if (url.includes('gemini-3.8-flash:')) return json({ error: { message: 'no longer available' } }, 404);
+      return json({ candidates: [{ content: { parts: [{ text: 'OK' }] } }] });
+    });
+    vi.stubGlobal('fetch', f);
+    const r1 = await geminiChat('K9', { messages: [{ role: 'user', content: 'x' }] });
+    expect(['gemini-2.5-flash', 'gemini-3.8-flash-lite']).toContain(r1.model);
+    const cfg = await getAIConfig();
+    expect(cfg.geminiModel).toBe(r1.model);
+    expect(cfg.geminiBlocked).toContain('gemini-3.8-flash');
+    f.mockClear();
+    const r2 = await geminiChat('K9', { messages: [{ role: 'user', content: 'y' }] });
+    expect(r2.model).toBe(r1.model);
+    expect(f).toHaveBeenCalledTimes(1); // nur eine Anfrage, keine Suche
+  });
+  it('ignoriert Denk-Teile in der Antwort', async () => {
+    vi.stubGlobal('fetch', vi.fn((url: string) => url.includes('/models?') ? json(LIST)
+      : json({ candidates: [{ content: { parts: [{ text: 'intern', thought: true }, { text: 'Antwort' }] } }] })));
+    const r = await geminiChat('K10', { messages: [{ role: 'user', content: 'x' }] });
+    expect(r.text).toBe('Antwort');
+  });
+});

@@ -144,6 +144,10 @@ export interface AIConfig {
   externalTarget: 'chatgpt' | 'claude' | 'gemini';
   /** Optional: Gemini-Schlüssel, nur auf diesem Gerät gespeichert (direkter Aufruf ohne Proxy). */
   geminiKey?: string;
+  /** Zuletzt funktionierendes Gemini-Modell – wird zuerst gefragt. */
+  geminiModel?: string;
+  /** Modelle, die für diesen Schlüssel dauerhaft nicht verfügbar sind. */
+  geminiBlocked?: string[];
   usage: UsageEntry[];
 }
 export type AITask = 'explain' | 'quiz' | 'grade' | 'cards';

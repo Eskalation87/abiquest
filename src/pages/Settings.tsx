@@ -132,7 +132,7 @@ function GeminiKey({ cfg, onSaved }: { cfg: AIConfig; onSaved: () => void }) {
     setVal(key);
     setState({ kind: 'busy' });
     // Speichern und direkt so einstellen, dass Gemini genutzt wird.
-    await saveAIConfig({ geminiKey: key, selectedProvider: 'gemini', selectedModel: '', mode: cfg.mode === 'manual' ? 'manual' : 'auto' });
+    await saveAIConfig({ geminiKey: key, ...(key !== cfg.geminiKey ? { geminiModel: undefined, geminiBlocked: [] } : {}), selectedProvider: 'gemini', selectedModel: '', mode: cfg.mode === 'manual' ? 'manual' : 'auto' });
     try {
       const r = await geminiChat(key, { messages: [{ role: 'user', content: 'Antworte nur mit: OK' }], temperature: 0 }, 25000);
       setState({ kind: 'ok', msg: `Verbunden ✓ Modell ${r.model} antwortet („${r.text.trim().slice(0, 30)}"). Modus „Automatisch" ist aktiv.` });
