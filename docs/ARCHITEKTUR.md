@@ -1,0 +1,132 @@
+# ABIQUEST – Phase 1: Architektur, Datenmodell, Entwicklungsplan
+
+## 1. Leitprinzipien
+
+| Prinzip | Umsetzung |
+|---|---|
+| Kostenlos betreibbar | Läuft komplett im Browser (PWA). Kein Pflicht-Server, keine Pflicht-API. |
+| Local-first | Alle Daten in IndexedDB (Dexie). Export/Import als JSON. |
+| KI austauschbar | Ein einheitliches `AIProvider`-Interface. Anbieter sind Adapter. |
+| Funktioniert ohne API | „Externer KI-Modus“: Anfrage mit Lernkontext kopieren → ChatGPT/Claude/Gemini im Browser öffnen → Antwort zurück einfügen. |
+| API-Schlüssel nie im Frontend | Schlüssel liegen nur in `server/.env` des optionalen lokalen Proxys. Das Frontend kennt nur die Proxy-Adresse. |
+| Getrennte Lernbereiche | Jeder Datensatz trägt `profileId`. Alle Zugriffe laufen über ein Repository, das immer nach `profileId` filtert. Optionale PIN pro Profil. |
+| Keine erfundenen Prüfungsinhalte | Die Struktur des Wirtschaftsfachwirts folgt der Verordnung vom 26.08.2008 (WBQ + HSQ). Inhalte für Abitur hängen vom Bundesland ab und werden pro Profil konfiguriert. |
+
+## 2. Systemübersicht
+
+```
+┌──────────────────────── Browser (PWA, offline-fähig) ────────────────────────┐
+│ UI (React + TypeScript + Tailwind)                                           │
+│  Dashboard · Lernbereich · Karteikarten · Tutor · Prüfung · Plan · Einst.    │
+│        │                                                                     │
+│ Domain-Logik (reines TS, getestet)                                           │
+│  srs.ts (Spaced Repetition) · xp.ts (XP, Level, Anti-Farming, Streak)        │
+│  planner.ts (Rückwärtsplanung) · report.ts (Lernstandsbericht)               │
+│        │                                                                     │
+│ Repository (profileId-gebunden) ── Dexie ── IndexedDB                        │
+│        │                                                                     │
+│ KI-Schicht: AIProvider-Interface                                             │
+│  ├─ ExternalProvider  (Copy/Paste-Übergabe, immer verfügbar, 0 €)            │
+│  ├─ OllamaProvider    (lokales Modell, 0 €, optional)                        │
+│  └─ ProxyProvider ──HTTP──► lokaler Node-Proxy (optional)                    │
+└──────────────────────────────────────────────────────────────────────────────┘
+                                 │
+              ┌──────────────────▼──────────────────┐
+              │ server/proxy.mjs (Node, ohne Deps)   │
+              │ Keys aus .env · Adapter:             │
+              │ anthropic · openai · gemini ·        │
+              │ openai-compatible                    │
+              │ /api/models · /api/chat · /health    │
+              └──────────────────────────────────────┘
+```
+
+## 3. Datenmodell (IndexedDB, Dexie-Schema v1)
+
+| Tabelle | Schlüssel / Indizes | Inhalt |
+|---|---|---|
+| `profiles` | `id` | Name, Typ (`wfw` / `abitur`), PIN-Hash+Salt, Farbe, Einstellungen (Theme, Tagesziel), Typ-spezifisch: Weiterbildungsbeginn, Bundesland, Prüfungstermine |
+| `subjects` | `id, profileId` | Fach/Handlungsbereich, Prüfungsteil, schriftlich/mündlich, Prüfungsdatum, Niveau (eA/gA) |
+| `topics` | `id, profileId, subjectId` | Thema mit Status (neu / in Arbeit / verstanden) |
+| `cards` | `id, profileId, subjectId, due` | Karteikarte + SRS-Zustand (Ease, Intervall, Wiederholungen, Fälligkeit, Fehlerzahl) |
+| `reviews` | `id, profileId, cardId, at` | Jede Abfrage (Bewertung, Dauer) → Fehlerhistorie |
+| `materials` | `id, profileId, subjectId` | Datei als Blob + extrahierter Text, Typ, Größe |
+| `chats` | `id, profileId` | Tutor-Verläufe (Nachrichten, Fach, verwendeter Anbieter) |
+| `exams` | `id, profileId, subjectId` | Prüfungssimulationen: Dauer, Aufgabe, Antwort, Punkte, Feedback |
+| `xpEvents` | `id, profileId, at, kind` | XP-Ledger (Quelle der Wahrheit für XP/Level) |
+| `sessions` | `id, profileId, start` | Lernzeiten (Fokus-Timer) |
+| `achievements` | `[profileId+key]` | Freigeschaltete Achievements |
+| `plans` | `id, profileId` | Lernplan-Einträge (Datum, Fach, Aufgabe, erledigt) |
+| `snapshots` | `id, profileId, at` | Automatische Versionsstände (letzte 10 pro Profil) |
+| `aiConfig` | `id` | Proxy-URL, Ollama-URL, Modus, Aufgaben→Modell-Zuordnung, Nutzungslog (keine Schlüssel!) |
+
+XP und Level werden **nie** als Zahl gespeichert, sondern aus `xpEvents` berechnet → Manipulation durch Doppelklick unmöglich, Backups konsistent.
+
+## 4. KI-Schicht
+
+```ts
+interface AIProvider {
+  id: string; label: string; kind: 'external' | 'ollama' | 'proxy';
+  isAvailable(): Promise<boolean>;
+  listModels(): Promise<string[]>;
+  chat(req: ChatRequest): Promise<ChatResponse>;   // external: wirft "HandoffRequired"
+}
+```
+
+- **Automatischer Modus:** Aufgabenklasse (`explain`, `quiz`, `grade`, `cards`) → zugewiesenes Modell; sonst erstes verfügbares.
+- **Manueller Modus:** Nutzer wählt Anbieter + Modell im Tutor.
+- **Kostenloser Modus:** nur `external` und `ollama`.
+- **Externer Modus:** immer möglich; Prompt enthält Rolle, Profil, Fach, Wissensstand, schwache Karten, Verlauf.
+- ChatGPT Free hat keine API → es gibt dafür bewusst **keine** direkte Verbindung, nur die Übergabe.
+
+## 5. Gamification-Regeln (Anti-Farming)
+
+| Ereignis | XP | Schutz |
+|---|---|---|
+| 15 min Fokus-Lernen | 15 | Timer zählt nur bei sichtbarem Tab; max. 8×/Tag |
+| Lerneinheit abgeschlossen (≥ 10 echte Karten-Reviews) | 30 | max. 4×/Tag |
+| Thema als „verstanden“ markiert | 50 | nur wenn ≥ 5 Karten des Themas zuletzt „gut“; 1× pro Thema |
+| Wissenstest bestanden (≥ 70 %) | 75 | gleiche Karte zählt max. 1×/Tag |
+| Prüfungssimulation abgeschlossen | 100 | Mindestdauer 50 % der Prüfungszeit |
+| Karte wiederholt | 1–3 | nur wenn fällig; nicht fällige Karten geben 0 XP |
+
+Streak: Ein verpasster Tag verbraucht einen „Freeze“ (1 pro 7 Streak-Tage, max. 3). Ohne Freeze beginnt die Serie neu – XP und Level bleiben immer erhalten.
+
+## 6. Wirtschaftsfachwirt – offizielle Struktur (VO vom 26.08.2008)
+
+**Teil 1: Wirtschaftsbezogene Qualifikationen (WBQ)** – schriftlich, offene Fragen
+1. Volks- und Betriebswirtschaft · 2. Rechnungswesen · 3. Recht und Steuern · 4. Unternehmensführung
+
+**Teil 2: Handlungsspezifische Qualifikationen (HSQ)** – zwei schriftliche Situationsaufgaben (je 240 min) über:
+Betriebliches Management · Investition, Finanzierung, betriebliches Rechnungswesen und Controlling · Logistik · Marketing und Vertrieb · Führung und Zusammenarbeit
++ situationsbezogenes Fachgespräch mit Präsentation (Schwerpunkt Führung und Zusammenarbeit).
+
+Hinweis: „Personalmanagement“ und „Projektmanagement“ sind keine eigenen Prüfungsbereiche; sie sind Inhalte innerhalb von *Führung und Zusammenarbeit* bzw. *Betriebliches Management* und werden in der App dort als Themen geführt. Die Prüfungsdauern der WBQ-Fächer bitte mit der eigenen IHK abgleichen (in der App editierbar).
+
+## 7. Entwicklungsplan
+
+| Phase | Inhalt | Status |
+|---|---|---|
+| 1 | Architektur, Datenmodell | ✅ fertig |
+| 2 | Profile, PIN, getrennte Bereiche | ✅ fertig |
+| 3 | Dashboard, Navigation, Dark/Light, responsive | ✅ fertig |
+| 4 | Tutor (Chat, Kontext, Verlauf), Karteikarten mit SRS | ✅ fertig (Basis) |
+| 5 | Multi-KI: External, Ollama, Proxy (Claude/OpenAI/Gemini/kompatibel) | ✅ fertig (Basis), Kostenanzeige nur als Token-Log |
+| 6 | WfW-Modul: offizielle Struktur, Themen, Praxisbezug Spedition/Luftfracht im Tutor-Prompt | 🟡 Struktur fertig, Lernskripte/Aufgabenpools folgen |
+| 7 | Abitur-Modul: Hamburger Externenprüfung (ILS), 8 Fächer, schriftlich/mündlich + eA frei einstellbar mit Regelprüfung, gemeinsame Termine (optional, änderbar), Themen per Liste aus Studienheften | ✅ fertig (Basis); fachspezifische Themenlisten folgen |
+| 8 | Gamification, Quests, Achievements, Lernplan | ✅ fertig (Basis) |
+| 9 | Speicherung, Export/Import, Snapshots, Lernstandsbericht | ✅ fertig |
+| 10 | Tests | 🟡 20 Unit-Tests (SRS, XP, Backup, Externen-Regeln); UI-Klicktests manuell |
+
+### Noch offen (nächste Iterationen)
+- PDF-/DOCX-/PPTX-Textextraktion (pdf.js, mammoth) und OCR für Handschrift (tesseract.js)
+- Automatische Zuordnung von Material zu Fach/Thema per KI
+- Sprachtraining (Web Speech API) für mündliche Prüfungen
+- Kuratierte Lernskripte und Aufgabenpools je Handlungsbereich
+- Kalender-Abgleich mit echten Unterrichtsterminen
+- Verschlüsselung der lokalen Daten mit PIN-abgeleitetem Schlüssel
+
+## 8. Abitur – Hamburger Externenprüfung (ILS)
+- 8 Prüfungsfächer: 4 schriftlich, 4 mündlich. Schriftlich Pflicht: Deutsch, eine Fremdsprache, Mathematik + ein weiteres Fach; zwei schriftliche Fächer auf eA.
+- In der App: Verteilung und eA je Fach umschaltbar, Live-Prüfung gegen diese Regeln.
+- Termine: gemeinsamer Termin „schriftlich ab“ / „mündlich ab“ im Profil, optional pro Fach überschreibbar, jederzeit leer lassbar. Ohne Termin plant der Lernplan gleichmäßig.
+- Prüfungszeiten vorbelegt (eA 300, gA 240, mündlich 20 Min.) – bitte mit den ILS-Unterlagen abgleichen.

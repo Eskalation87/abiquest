@@ -1,0 +1,61 @@
+import { useState } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { db, uid } from '../db/db';
+import { checkAchievements } from '../domain/actions';
+import { Empty } from '../ui/kit';
+import { useApp } from '../ui/state';
+
+const ACCEPT = '.pdf,.docx,.pptx,.txt,.md,.csv,image/*';
+
+export default function Materials() {
+  const { profile, toast, go } = useApp();
+  const pid = profile.id;
+  const subjects = useLiveQuery(() => db.subjects.where('profileId').equals(pid).sortBy('order'), [pid]);
+  const mats = useLiveQuery(() => db.materials.where('profileId').equals(pid).reverse().sortBy('addedAt'), [pid]);
+  const [sid, setSid] = useState('');
+  const [preview, setPreview] = useState<string | null>(null);
+
+  const upload = async (files: FileList | null) => {
+    if (!files) return;
+    for (const f of Array.from(files)) {
+      if (f.size > 50 * 1024 * 1024) { toast(`${f.name}: zu groß (max. 50 MB)`); continue; }
+      const isText = /^text\//.test(f.type) || /\.(txt|md|csv)$/i.test(f.name);
+      const text = isText ? await f.text() : undefined;
+      await db.materials.add({ id: uid(), profileId: pid, subjectId: sid || undefined, name: f.name, mime: f.type || 'application/octet-stream', size: f.size, blob: f, text, addedAt: Date.now() });
+    }
+    toast(`${files.length} Datei(en) gespeichert`);
+    checkAchievements(pid);
+  };
+
+  const open = (blob: Blob) => { const u = URL.createObjectURL(blob); window.open(u, '_blank'); setTimeout(() => URL.revokeObjectURL(u), 60_000); };
+
+  return (
+    <div className="space-y-4">
+      <h1 className="h1">Lernmaterialien</h1>
+      <section className="card space-y-3">
+        <div><label className="label">Fach zuordnen</label><select className="input" value={sid} onChange={(e) => setSid(e.target.value)}><option value="">– später –</option>{subjects?.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></div>
+        <label className="flex cursor-pointer flex-col items-center gap-2 rounded-2xl border-2 border-dashed border-slate-300 p-8 text-center hover:border-violet-500 dark:border-white/15">
+          <span className="text-3xl">📤</span><span className="text-sm font-semibold">Dateien hochladen</span><span className="muted text-xs">PDF, DOCX, PPTX, TXT, Bilder, Fotos von Notizen, alte Klausuren</span>
+          <input type="file" multiple accept={ACCEPT} className="hidden" onChange={(e) => upload(e.target.files)} />
+        </label>
+        <p className="muted text-xs">Gespeichert wird lokal. Texte aus TXT/MD werden direkt für den Tutor nutzbar. Bei PDF/DOCX/Bildern: Text unten einfügen (automatische Texterkennung folgt in der nächsten Ausbaustufe).</p>
+      </section>
+      {!mats?.length ? <Empty icon="📎" text="Noch keine Materialien." /> : mats.map((m) => (
+        <div key={m.id} className="card space-y-2">
+          <div className="flex items-center gap-3">
+            <span className="text-2xl">{m.mime.startsWith('image/') ? '🖼️' : m.mime.includes('pdf') ? '📕' : '📄'}</span>
+            <div className="min-w-0 flex-1"><div className="truncate text-sm font-semibold">{m.name}</div><div className="muted text-xs">{(m.size / 1024).toFixed(0)} KB · {m.text ? `${m.text.length} Zeichen Text` : 'kein Text'}</div></div>
+            <button className="btn-ghost !px-2 text-xs" onClick={() => open(m.blob)}>Öffnen</button>
+            <button className="text-xs text-red-500" onClick={() => confirm('Material löschen?') && db.materials.delete(m.id)}>✕</button>
+          </div>
+          <div className="flex gap-2">
+            <select className="input !py-1 text-xs" value={m.subjectId ?? ''} onChange={(e) => db.materials.update(m.id, { subjectId: e.target.value || undefined })}><option value="">– Fach –</option>{subjects?.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
+            <button className="btn-ghost !py-1 text-xs" onClick={() => setPreview(preview === m.id ? null : m.id)}>{m.text ? 'Text' : '＋ Text'}</button>
+            {m.text && <button className="btn-ghost !py-1 text-xs" onClick={() => go('tutor', m.subjectId)}>💬</button>}
+          </div>
+          {preview === m.id && <textarea className="input h-40 text-xs" defaultValue={m.text} placeholder="Text aus dem Dokument hier einfügen – dann kann der Tutor damit Lernzettel, Karten und Fragen erstellen." onBlur={(e) => db.materials.update(m.id, { text: e.target.value })} />}
+        </div>
+      ))}
+    </div>
+  );
+}

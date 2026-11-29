@@ -1,0 +1,158 @@
+import { db } from '../db/db';
+import type { AIConfig, AITask, UsageEntry } from '../db/types';
+
+export interface ChatMsg { role: 'system' | 'user' | 'assistant'; content: string }
+export interface ChatRequest { messages: ChatMsg[]; model?: string; task?: AITask; temperature?: number }
+export interface ChatResponse { text: string; provider: string; model: string; inTok?: number; outTok?: number }
+
+/** Wird geworfen, wenn keine API verfügbar ist → UI zeigt den Übergabe-Workflow. */
+export class HandoffRequired extends Error {
+  constructor(public prompt: string) { super('Externe KI erforderlich'); }
+}
+
+export interface AIProvider {
+  id: string;
+  label: string;
+  kind: 'external' | 'ollama' | 'proxy';
+  free: boolean;
+  isAvailable(): Promise<boolean>;
+  listModels(): Promise<string[]>;
+  chat(req: ChatRequest): Promise<ChatResponse>;
+}
+
+export const DEFAULT_AI: AIConfig = {
+  id: 'main', mode: 'external', proxyUrl: 'http://localhost:8787', ollamaUrl: 'http://localhost:11434',
+  selectedProvider: 'external', selectedModel: '', taskModels: {}, externalTarget: 'chatgpt', usage: [],
+};
+
+export async function getAIConfig(): Promise<AIConfig> {
+  return (await db.aiConfig.get('main')) ?? DEFAULT_AI;
+}
+export async function saveAIConfig(patch: Partial<AIConfig>) {
+  const cur = await getAIConfig();
+  await db.aiConfig.put({ ...cur, ...patch, id: 'main' });
+}
+async function logUsage(e: UsageEntry) {
+  const cfg = await getAIConfig();
+  await saveAIConfig({ usage: [e, ...cfg.usage].slice(0, 200) });
+}
+
+/** Baut aus dem Gesprächsverlauf einen vollständigen, kopierbaren Prompt. */
+export function toHandoffPrompt(messages: ChatMsg[]) {
+  const sys = messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
+  const conv = messages.filter((m) => m.role !== 'system');
+  const last = conv[conv.length - 1];
+  const history = conv.slice(-11, -1).map((m) => `${m.role === 'user' ? 'Ich' : 'Tutor'}: ${m.content}`).join('\n\n');
+  return [
+    sys,
+    history ? `--- Bisheriger Verlauf ---\n${history}` : '',
+    `--- Meine aktuelle Frage ---\n${last?.content ?? ''}`,
+  ].filter(Boolean).join('\n\n');
+}
+
+export const EXTERNAL_TARGETS = {
+  chatgpt: { label: 'ChatGPT', url: 'https://chatgpt.com/' },
+  claude: { label: 'Claude', url: 'https://claude.ai/new' },
+  gemini: { label: 'Gemini', url: 'https://gemini.google.com/app' },
+} as const;
+
+const external: AIProvider = {
+  id: 'external', label: 'Externe KI (Kopieren & Einfügen)', kind: 'external', free: true,
+  isAvailable: async () => true,
+  listModels: async () => ['ChatGPT', 'Claude', 'Gemini'],
+  chat: async (req) => { throw new HandoffRequired(toHandoffPrompt(req.messages)); },
+};
+
+function ollama(baseUrl: string): AIProvider {
+  return {
+    id: 'ollama', label: 'Ollama (lokal, kostenlos)', kind: 'ollama', free: true,
+    async isAvailable() {
+      try { const r = await fetch(`${baseUrl}/api/tags`, { signal: AbortSignal.timeout(1500) }); return r.ok; } catch { return false; }
+    },
+    async listModels() {
+      const r = await fetch(`${baseUrl}/api/tags`); const j = await r.json();
+      return (j.models ?? []).map((m: { name: string }) => m.name);
+    },
+    async chat(req) {
+      const model = req.model || (await this.listModels())[0];
+      if (!model) throw new Error('Kein Ollama-Modell installiert (z. B. "ollama pull llama3.1").');
+      const r = await fetch(`${baseUrl}/api/chat`, { method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ model, messages: req.messages, stream: false, options: { temperature: req.temperature ?? 0.6 } }) });
+      if (!r.ok) throw new Error(`Ollama: HTTP ${r.status}`);
+      const j = await r.json();
+      return { text: j.message?.content ?? '', provider: 'ollama', model, inTok: j.prompt_eval_count, outTok: j.eval_count };
+    },
+  };
+}
+
+/** Anbieter hinter dem lokalen Proxy (Schlüssel liegen nur dort). */
+function proxied(baseUrl: string, p: { id: string; label: string }): AIProvider {
+  return {
+    id: p.id, label: p.label, kind: 'proxy', free: false,
+    async isAvailable() {
+      try { const r = await fetch(`${baseUrl}/health`, { signal: AbortSignal.timeout(1500) }); const j = await r.json(); return !!j.providers?.includes(p.id); } catch { return false; }
+    },
+    async listModels() {
+      const r = await fetch(`${baseUrl}/api/models?provider=${p.id}`); if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return (await r.json()).models as string[];
+    },
+    async chat(req) {
+      const r = await fetch(`${baseUrl}/api/chat`, { method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ provider: p.id, model: req.model, messages: req.messages, temperature: req.temperature }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
+      return { text: j.text, provider: p.id, model: j.model, inTok: j.inTok, outTok: j.outTok };
+    },
+  };
+}
+
+export const PROXY_PROVIDERS = [
+  { id: 'anthropic', label: 'Anthropic Claude' },
+  { id: 'openai', label: 'OpenAI ChatGPT' },
+  { id: 'gemini', label: 'Google Gemini' },
+  { id: 'compatible', label: 'OpenAI-kompatibel (z. B. Groq, OpenRouter, LM Studio)' },
+];
+
+export function allProviders(cfg: AIConfig): AIProvider[] {
+  return [external, ollama(cfg.ollamaUrl), ...PROXY_PROVIDERS.map((p) => proxied(cfg.proxyUrl, p))];
+}
+
+/**
+ * Zentrale Anfrage – wählt den Anbieter nach Modus:
+ * external: immer Übergabe · free: Ollama sonst Übergabe · manual: gewählter Anbieter ·
+ * auto: Aufgabenzuordnung → gewählter → erster verfügbarer → Übergabe
+ */
+export async function ask(req: ChatRequest): Promise<ChatResponse> {
+  const cfg = await getAIConfig();
+  const provs = allProviders(cfg);
+  const byId = (id: string) => provs.find((p) => p.id === id)!;
+  let chain: { p: AIProvider; model?: string }[] = [];
+  if (cfg.mode === 'external') chain = [];
+  else if (cfg.mode === 'free') chain = [{ p: byId('ollama'), model: cfg.selectedProvider === 'ollama' ? cfg.selectedModel : undefined }];
+  else if (cfg.mode === 'manual') chain = [{ p: byId(cfg.selectedProvider), model: cfg.selectedModel || undefined }];
+  else {
+    const tm = req.task && cfg.taskModels[req.task];
+    if (tm) { const [pid, m] = tm.split('::'); chain.push({ p: byId(pid), model: m }); }
+    chain.push({ p: byId(cfg.selectedProvider), model: cfg.selectedModel || undefined });
+    for (const p of provs) if (p.kind !== 'external') chain.push({ p });
+  }
+  const errors: string[] = [];
+  for (const { p, model } of chain) {
+    if (!p || p.kind === 'external') break;
+    if (cfg.mode === 'auto' && !(await p.isAvailable())) continue;
+    try {
+      const res = await p.chat({ ...req, model });
+      await logUsage({ at: Date.now(), provider: p.id, model: res.model, ok: true, inTok: res.inTok, outTok: res.outTok });
+      return res;
+    } catch (e) {
+      const msg = (e as Error).message;
+      errors.push(`${p.label}: ${msg}`);
+      await logUsage({ at: Date.now(), provider: p.id, model: model ?? '', ok: false, error: msg });
+      if (cfg.mode === 'manual') break;
+    }
+  }
+  const prompt = toHandoffPrompt(req.messages);
+  const h = new HandoffRequired(prompt);
+  if (errors.length) h.message = `Keine API erreichbar (${errors.join(' · ')}). Nutze die Übergabe.`;
+  throw h;
+}
