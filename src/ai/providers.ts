@@ -109,8 +109,6 @@ function proxied(baseUrl: string, p: { id: string; label: string }): AIProvider 
 
 /** Gemini direkt aus dem Browser (Schlüssel nur lokal gespeichert, kostenloser Tarif möglich). */
 const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta';
-/** Bevorzugte Modelle (im kostenlosen Tarif verfügbar), in dieser Reihenfolge. */
-export const GEMINI_PREFERRED = ['gemini-2.5-flash', 'gemini-flash-latest', 'gemini-2.5-flash-lite', 'gemini-2.0-flash', 'gemini-flash-lite-latest'];
 export function cleanKey(k: string) { return k.replace(/\s+/g, '').replace(/^["']|["']$/g, ''); }
 
 async function geminiFetch(key: string, path: string, init?: RequestInit) {
@@ -131,15 +129,27 @@ async function geminiFetch(key: string, path: string, init?: RequestInit) {
   return j;
 }
 
+/**
+ * Sortiert Gemini-Modelle: schnelle Flash-Modelle zuerst, neueste Version vorn.
+ * Vorschau-, Bild-, Audio- und Spezialmodelle fallen weg.
+ */
+export function rankGeminiModels(names: string[]): string[] {
+  const excluded = /image|tts|audio|live|embedding|robotics|computer-use|preview|exp|thinking|customtools|aqa|learnlm/;
+  const ver = (n: string) => { const m = n.match(/(\d+)(?:\.(\d+))?/); return m ? +m[1] * 100 + +(m[2] ?? 0) : 0; };
+  const group = (n: string) => (/lite/.test(n) ? 1 : /flash/.test(n) ? 0 : /pro/.test(n) ? 2 : 5);
+  return names.filter((n) => /gemini/.test(n) && !excluded.test(n))
+    .sort((a, b) => group(a) - group(b) || ver(b) - ver(a));
+}
+
 let modelCache: { key: string; models: string[] } | null = null;
-async function geminiModels(key: string) {
+async function geminiModels(key: string): Promise<string[]> {
   if (modelCache?.key === key) return modelCache.models;
   const j = await geminiFetch(key, 'models?pageSize=200');
-  const all: string[] = (j.models ?? [])
-    .filter((m: { supportedGenerationMethods?: string[]; name: string }) => m.supportedGenerationMethods?.includes('generateContent') && /gemini/.test(m.name) && !/(image|tts|audio|live|embedding|robotics|computer-use)/.test(m.name))
+  const names: string[] = (j.models ?? [])
+    .filter((m: { supportedGenerationMethods?: string[] }) => m.supportedGenerationMethods?.includes('generateContent'))
     .map((m: { name: string }) => m.name.replace('models/', ''));
-  const pref = GEMINI_PREFERRED.filter((m) => all.includes(m));
-  const models = [...pref, ...all.filter((m) => !pref.includes(m))];
+  const models = rankGeminiModels(names);
+  if (!models.length) throw new Error('Gemini: Für diesen Schlüssel ist kein Textmodell freigeschaltet.');
   modelCache = { key, models };
   return models;
 }
@@ -148,14 +158,17 @@ export async function geminiChat(key: string, req: ChatRequest): Promise<ChatRes
   const sys = req.messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
   const contents = req.messages.filter((m) => m.role !== 'system').map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
   const body = JSON.stringify({ ...(sys ? { systemInstruction: { parts: [{ text: sys }] } } : {}), contents, generationConfig: { temperature: req.temperature ?? 0.6 } });
-  // Gewähltes Modell zuerst, dann bevorzugte – bei Limit/fehlendem Modell automatisch das nächste.
-  const candidates = req.model ? [req.model, ...GEMINI_PREFERRED.filter((m) => m !== req.model)] : [...GEMINI_PREFERRED];
+  let list: string[];
+  try { list = await geminiModels(key); }
+  catch (e) { if ((e as { fatal?: boolean }).fatal) throw e; list = ['gemini-flash-latest']; }
+  // Gewähltes Modell zuerst, dann die übrigen; bei Limit, 404 oder Überlastung das nächste.
+  const candidates = [...(req.model ? [req.model] : []), ...list.filter((m) => m !== req.model)].slice(0, 4);
   const errors: string[] = [];
-  for (const model of candidates.slice(0, 4)) {
+  for (const model of candidates) {
     try {
       const j = await geminiFetch(key, `models/${model}:generateContent`, { method: 'POST', body });
       const text = (j.candidates?.[0]?.content?.parts ?? []).map((x: { text?: string }) => x.text ?? '').join('');
-      if (!text) throw new Error(`Gemini hat keine Antwort geliefert (${j.candidates?.[0]?.finishReason ?? j.promptFeedback?.blockReason ?? 'leer'}).`);
+      if (!text) throw new Error(`keine Antwort (${j.candidates?.[0]?.finishReason ?? j.promptFeedback?.blockReason ?? 'leer'})`);
       return { text, provider: 'gemini', model, inTok: j.usageMetadata?.promptTokenCount, outTok: j.usageMetadata?.candidatesTokenCount };
     } catch (e) {
       if ((e as { fatal?: boolean }).fatal) throw e;
