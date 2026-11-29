@@ -77,6 +77,8 @@ export interface Material {
   size: number;
   blob: Blob;
   text?: string;
+  textSource?: 'datei' | 'pdf' | 'ocr' | 'manuell';
+  needsOcr?: boolean;
   addedAt: number;
 }
 

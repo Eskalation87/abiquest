@@ -118,7 +118,7 @@ Hinweis: „Personalmanagement“ und „Projektmanagement“ sind keine eigenen
 | 10 | Tests | 🟡 20 Unit-Tests (SRS, XP, Backup, Externen-Regeln); UI-Klicktests manuell |
 
 ### Noch offen (nächste Iterationen)
-- PDF-/DOCX-/PPTX-Textextraktion (pdf.js, mammoth) und OCR für Handschrift (tesseract.js)
+- DOCX-/PPTX-Textextraktion; bessere Handschrifterkennung
 - Automatische Zuordnung von Material zu Fach/Thema per KI
 - Sprachtraining (Web Speech API) für mündliche Prüfungen
 - Kuratierte Lernskripte und Aufgabenpools je Handlungsbereich
@@ -130,3 +130,8 @@ Hinweis: „Personalmanagement“ und „Projektmanagement“ sind keine eigenen
 - In der App: Verteilung und eA je Fach umschaltbar, Live-Prüfung gegen diese Regeln.
 - Termine: gemeinsamer Termin „schriftlich ab“ / „mündlich ab“ im Profil, optional pro Fach überschreibbar, jederzeit leer lassbar. Ohne Termin plant der Lernplan gleichmäßig.
 - Prüfungszeiten vorbelegt (eA 300, gA 240, mündlich 20 Min.) – bitte mit den ILS-Unterlagen abgleichen.
+
+## 9. Texterkennung für Materialien
+- PDFs mit Textebene: pdf.js liest den Text beim Hochladen automatisch aus.
+- Scans und Fotos: Tesseract-OCR (deutsch) auf Knopfdruck, komplett lokal im Browser. Die Dateien (Worker, WASM-Kern, Sprachdaten) liegen selbst gehostet unter `ocr/` (siehe `scripts/copy-ocr.mjs`), es werden keine fremden Server kontaktiert.
+- Erkannter Text ist editierbar und steht dem Tutor als Kontext zur Verfügung.
