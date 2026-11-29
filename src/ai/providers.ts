@@ -191,12 +191,16 @@ export async function geminiChat(key: string, req: ChatRequest, timeoutMs = 4500
   throw new Error(errors.join(' | '));
 }
 
+async function geminiChatClean(key: string, req: ChatRequest) {
+  try { return await geminiChat(key, req); } finally { setAIStatus(''); }
+}
+
 function geminiDirect(key: string): AIProvider {
   return {
     id: 'gemini', label: 'Google Gemini (direkt, Schlüssel in der App)', kind: 'proxy', free: true,
     async isAvailable() { try { return (await geminiModels(key)).length > 0; } catch { return false; } },
     listModels: () => geminiModels(key),
-    chat: (req) => geminiChat(key, req),
+    chat: (req) => geminiChatClean(key, req),
   };
 }
 

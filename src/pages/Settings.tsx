@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/db';
 import type { AIConfig, AITask } from '../db/types';
-import { allProviders, cleanKey, DEFAULT_AI, EXTERNAL_TARGETS, geminiChat, saveAIConfig } from '../ai/providers';
+import { allProviders, cleanKey, DEFAULT_AI, EXTERNAL_TARGETS, geminiChat, saveAIConfig, setAIStatus } from '../ai/providers';
 import { deleteProfile, downloadJson, exportProfile, importProfile, restoreSnapshot, takeSnapshot, validateBackup } from '../domain/backup';
 import { hashPin } from '../domain/profiles';
 import { buildReport } from '../domain/report';
@@ -137,6 +137,7 @@ function GeminiKey({ cfg, onSaved }: { cfg: AIConfig; onSaved: () => void }) {
       const r = await geminiChat(key, { messages: [{ role: 'user', content: 'Antworte nur mit: OK' }], temperature: 0 }, 25000);
       setState({ kind: 'ok', msg: `Verbunden ✓ Modell ${r.model} antwortet („${r.text.trim().slice(0, 30)}"). Modus „Automatisch" ist aktiv.` });
     } catch (e) { setState({ kind: 'err', msg: (e as Error).message }); }
+    setAIStatus('');
     onSaved();
   };
   return (
