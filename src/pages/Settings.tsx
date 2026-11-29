@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/db';
 import type { AIConfig, AITask } from '../db/types';
-import { allProviders, DEFAULT_AI, EXTERNAL_TARGETS, saveAIConfig } from '../ai/providers';
+import { allProviders, cleanKey, DEFAULT_AI, EXTERNAL_TARGETS, geminiChat, saveAIConfig } from '../ai/providers';
 import { deleteProfile, downloadJson, exportProfile, importProfile, restoreSnapshot, takeSnapshot, validateBackup } from '../domain/backup';
 import { hashPin } from '../domain/profiles';
 import { buildReport } from '../domain/report';
@@ -93,9 +93,7 @@ function AISettings() {
           <div><label className="label">Proxy-Adresse</label><input className="input" defaultValue={cfg.proxyUrl} onBlur={(e) => set({ proxyUrl: e.target.value.replace(/\/$/, '') })} /></div>
           <div><label className="label">Ollama-Adresse</label><input className="input" defaultValue={cfg.ollamaUrl} onBlur={(e) => set({ ollamaUrl: e.target.value.replace(/\/$/, '') })} /></div>
         </div>
-        <div><label className="label">Gemini-API-Schlüssel (kostenlos über aistudio.google.com)</label>
-          <input className="input" type="password" autoComplete="off" placeholder="AIza…" defaultValue={cfg.geminiKey ?? ''} onBlur={(e) => set({ geminiKey: e.target.value.trim() || undefined })} />
-          <p className="muted mt-1 text-xs">Wird nur auf diesem Gerät gespeichert und direkt an Google gesendet. Kostenloser Tarif: Google darf Eingaben zur Produktverbesserung nutzen – keine privaten Dokumente senden. Nach dem Einfügen „↻ Prüfen", dann Gemini „als Standard" wählen und oben den Modus „Automatisch" einstellen.</p></div>
+        <GeminiKey cfg={cfg} onSaved={check} />
         <p className="muted text-xs">🔐 Schlüssel für Claude/OpenAI gehören weiterhin in <code>server/.env</code> des lokalen Proxys (<code>npm run proxy</code>).</p>
       </section>
 
@@ -117,6 +115,36 @@ function AISettings() {
           <div key={i} className={`rounded p-1.5 ${u.ok ? 'bg-slate-50 dark:bg-white/5' : 'bg-red-500/10 text-red-500'}`}>{new Date(u.at).toLocaleString('de-DE')} · {u.provider}/{u.model} {u.ok ? `· ${(u.inTok ?? 0) + (u.outTok ?? 0)} Tok.` : `· ${u.error}`}</div>
         ))}</div>
       </section>
+    </div>
+  );
+}
+
+
+function GeminiKey({ cfg, onSaved }: { cfg: AIConfig; onSaved: () => void }) {
+  const [val, setVal] = useState(cfg.geminiKey ?? '');
+  const [state, setState] = useState<{ kind: 'idle' | 'busy' | 'ok' | 'err'; msg?: string }>({ kind: 'idle' });
+  const saveAndTest = async () => {
+    const key = cleanKey(val);
+    if (!key) { await saveAIConfig({ geminiKey: undefined }); setState({ kind: 'idle' }); onSaved(); return; }
+    setVal(key);
+    setState({ kind: 'busy' });
+    // Speichern und direkt so einstellen, dass Gemini genutzt wird.
+    await saveAIConfig({ geminiKey: key, selectedProvider: 'gemini', selectedModel: '', mode: cfg.mode === 'manual' ? 'manual' : 'auto' });
+    try {
+      const r = await geminiChat(key, { messages: [{ role: 'user', content: 'Antworte nur mit: OK' }], temperature: 0 });
+      setState({ kind: 'ok', msg: `Verbunden ✓ Modell ${r.model} antwortet („${r.text.trim().slice(0, 30)}"). Modus „Automatisch" ist aktiv.` });
+    } catch (e) { setState({ kind: 'err', msg: (e as Error).message }); }
+    onSaved();
+  };
+  return (
+    <div>
+      <label className="label">Gemini-API-Schlüssel (kostenlos über aistudio.google.com)</label>
+      <div className="flex gap-2">
+        <input className="input min-w-0 flex-1 font-mono text-xs" type="text" autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} placeholder="AIza…" value={val} onChange={(e) => setVal(e.target.value)} />
+        <button className="btn shrink-0 bg-violet-600 text-white" disabled={state.kind === 'busy'} onClick={saveAndTest}>{state.kind === 'busy' ? '⏳' : 'Speichern & testen'}</button>
+      </div>
+      {state.msg && <p className={`mt-1 text-xs ${state.kind === 'ok' ? 'text-emerald-500' : 'text-red-500'}`}>{state.msg}</p>}
+      <p className="muted mt-1 text-xs">Wird nur auf diesem Gerät gespeichert und direkt an Google gesendet. Kostenloser Tarif: Google darf Eingaben zur Produktverbesserung nutzen – keine privaten Dokumente senden. Leeres Feld + Speichern entfernt den Schlüssel.</p>
     </div>
   );
 }

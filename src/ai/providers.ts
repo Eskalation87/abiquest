@@ -108,33 +108,69 @@ function proxied(baseUrl: string, p: { id: string; label: string }): AIProvider 
 
 
 /** Gemini direkt aus dem Browser (Schlüssel nur lokal gespeichert, kostenloser Tarif möglich). */
+const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta';
+/** Bevorzugte Modelle (im kostenlosen Tarif verfügbar), in dieser Reihenfolge. */
+export const GEMINI_PREFERRED = ['gemini-2.5-flash', 'gemini-flash-latest', 'gemini-2.5-flash-lite', 'gemini-2.0-flash', 'gemini-flash-lite-latest'];
+export function cleanKey(k: string) { return k.replace(/\s+/g, '').replace(/^["']|["']$/g, ''); }
+
+async function geminiFetch(key: string, path: string, init?: RequestInit) {
+  let r: Response;
+  try {
+    r = await fetch(`${GEMINI_BASE}/${path}`, { ...init, headers: { 'content-type': 'application/json', 'x-goog-api-key': key } });
+  } catch (e) {
+    throw new Error(`Gemini nicht erreichbar (Internet/Netzwerk?): ${(e as Error).message}`);
+  }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const msg: string = j.error?.message ?? `HTTP ${r.status}`;
+    if (/API key not valid|API_KEY_INVALID/i.test(msg)) throw Object.assign(new Error('Gemini: Schlüssel ungültig – bitte neu aus aistudio.google.com kopieren.'), { fatal: true });
+    if (r.status === 429) throw new Error(`Gemini: Tageslimit/Kontingent erreicht (${msg.slice(0, 120)})`);
+    if (r.status === 403) throw Object.assign(new Error(`Gemini: Zugriff verweigert (${msg.slice(0, 160)})`), { fatal: true });
+    throw new Error(`Gemini (${r.status}): ${msg.slice(0, 200)}`);
+  }
+  return j;
+}
+
+let modelCache: { key: string; models: string[] } | null = null;
+async function geminiModels(key: string) {
+  if (modelCache?.key === key) return modelCache.models;
+  const j = await geminiFetch(key, 'models?pageSize=200');
+  const all: string[] = (j.models ?? [])
+    .filter((m: { supportedGenerationMethods?: string[]; name: string }) => m.supportedGenerationMethods?.includes('generateContent') && /gemini/.test(m.name) && !/(image|tts|audio|live|embedding|robotics|computer-use)/.test(m.name))
+    .map((m: { name: string }) => m.name.replace('models/', ''));
+  const pref = GEMINI_PREFERRED.filter((m) => all.includes(m));
+  const models = [...pref, ...all.filter((m) => !pref.includes(m))];
+  modelCache = { key, models };
+  return models;
+}
+
+export async function geminiChat(key: string, req: ChatRequest): Promise<ChatResponse> {
+  const sys = req.messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
+  const contents = req.messages.filter((m) => m.role !== 'system').map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
+  const body = JSON.stringify({ ...(sys ? { systemInstruction: { parts: [{ text: sys }] } } : {}), contents, generationConfig: { temperature: req.temperature ?? 0.6 } });
+  // Gewähltes Modell zuerst, dann bevorzugte – bei Limit/fehlendem Modell automatisch das nächste.
+  const candidates = req.model ? [req.model, ...GEMINI_PREFERRED.filter((m) => m !== req.model)] : [...GEMINI_PREFERRED];
+  const errors: string[] = [];
+  for (const model of candidates.slice(0, 4)) {
+    try {
+      const j = await geminiFetch(key, `models/${model}:generateContent`, { method: 'POST', body });
+      const text = (j.candidates?.[0]?.content?.parts ?? []).map((x: { text?: string }) => x.text ?? '').join('');
+      if (!text) throw new Error(`Gemini hat keine Antwort geliefert (${j.candidates?.[0]?.finishReason ?? j.promptFeedback?.blockReason ?? 'leer'}).`);
+      return { text, provider: 'gemini', model, inTok: j.usageMetadata?.promptTokenCount, outTok: j.usageMetadata?.candidatesTokenCount };
+    } catch (e) {
+      if ((e as { fatal?: boolean }).fatal) throw e;
+      errors.push(`${model}: ${(e as Error).message}`);
+    }
+  }
+  throw new Error(errors.join(' | '));
+}
+
 function geminiDirect(key: string): AIProvider {
-  const base = 'https://generativelanguage.googleapis.com/v1beta';
-  const headers = { 'content-type': 'application/json', 'x-goog-api-key': key };
   return {
     id: 'gemini', label: 'Google Gemini (direkt, Schlüssel in der App)', kind: 'proxy', free: true,
-    isAvailable: async () => !!key,
-    async listModels() {
-      const r = await fetch(`${base}/models?pageSize=100`, { headers });
-      if (!r.ok) throw new Error(`Gemini: HTTP ${r.status}`);
-      const j = await r.json();
-      return (j.models ?? []).filter((m: { supportedGenerationMethods?: string[]; name: string }) => m.supportedGenerationMethods?.includes('generateContent') && /gemini/.test(m.name))
-        .map((m: { name: string }) => m.name.replace('models/', ''));
-    },
-    async chat(req) {
-      let model = req.model;
-      if (!model) { const ms = await this.listModels(); model = ms.find((m) => /flash/.test(m) && !/(lite|preview|exp|thinking|image|tts)/.test(m)) ?? ms.find((m) => /flash/.test(m)) ?? ms[0]; }
-      if (!model) throw new Error('Kein Gemini-Modell verfügbar.');
-      const sys = req.messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
-      const contents = req.messages.filter((m) => m.role !== 'system').map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
-      const r = await fetch(`${base}/models/${model}:generateContent`, { method: 'POST', headers,
-        body: JSON.stringify({ ...(sys ? { systemInstruction: { parts: [{ text: sys }] } } : {}), contents, generationConfig: { temperature: req.temperature ?? 0.6 } }) });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(j.error?.message ?? `Gemini: HTTP ${r.status}`);
-      const text = (j.candidates?.[0]?.content?.parts ?? []).map((x: { text?: string }) => x.text ?? '').join('');
-      if (!text) throw new Error('Gemini hat keine Antwort geliefert (evtl. Inhaltsfilter).');
-      return { text, provider: 'gemini', model, inTok: j.usageMetadata?.promptTokenCount, outTok: j.usageMetadata?.candidatesTokenCount };
-    },
+    async isAvailable() { try { return (await geminiModels(key)).length > 0; } catch { return false; } },
+    listModels: () => geminiModels(key),
+    chat: (req) => geminiChat(key, req),
   };
 }
 
@@ -169,9 +205,14 @@ export async function ask(req: ChatRequest): Promise<ChatResponse> {
     for (const p of provs) if (p.kind !== 'external') chain.push({ p });
   }
   const errors: string[] = [];
+  const tried = new Set<string>();
   for (const { p, model } of chain) {
     if (!p || p.kind === 'external') break;
-    if (cfg.mode === 'auto' && !(await p.isAvailable())) continue;
+    if (tried.has(p.id)) continue;
+    tried.add(p.id);
+    // Gemini mit Schlüssel immer direkt versuchen, damit eine echte Fehlermeldung sichtbar wird.
+    const direct = p.id === 'gemini' && !!cfg.geminiKey;
+    if (cfg.mode === 'auto' && !direct && !(await p.isAvailable())) continue;
     try {
       const res = await p.chat({ ...req, model });
       await logUsage({ at: Date.now(), provider: p.id, model: res.model, ok: true, inTok: res.inTok, outTok: res.outTok });
