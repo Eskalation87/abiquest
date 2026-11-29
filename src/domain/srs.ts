@@ -33,7 +33,7 @@ export function schedule(card: Pick<Card, 'ease' | 'interval' | 'reps' | 'lapses
 export const isDue = (c: Card, now = Date.now()) => c.due <= now;
 
 /** Parst "Frage | Antwort" oder "Frage;Antwort" bzw. "Frage<TAB>Antwort" – eine Karte pro Zeile. Auch JSON-Arrays. */
-export function parseCardLines(text: string): { front: string; back: string }[] {
+export function parseCardLines(text: string): { front: string; back: string; page?: string }[] {
   const t = text.trim();
   const json = t.match(/\[[\s\S]*\]/);
   if (json) {
@@ -41,7 +41,7 @@ export function parseCardLines(text: string): { front: string; back: string }[] 
       const arr = JSON.parse(json[0]);
       if (Array.isArray(arr)) {
         const out = arr
-          .map((x) => ({ front: String(x.front ?? x.frage ?? x.q ?? '').trim(), back: String(x.back ?? x.antwort ?? x.a ?? '').trim() }))
+          .map((x) => ({ front: String(x.front ?? x.frage ?? x.q ?? '').trim(), back: String(x.back ?? x.antwort ?? x.a ?? '').trim(), page: x.seite != null && String(x.seite).trim() ? String(x.seite).trim() : undefined }))
           .filter((x) => x.front && x.back);
         if (out.length) return out;
       }

@@ -3,7 +3,8 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { db, uid } from '../db/db';
 import type { Exam } from '../db/types';
 import { finishExam } from '../domain/actions';
-import { examPrompt, gradePrompt, parsePercent, tutorSystemPrompt } from '../ai/prompts';
+import { examFromSources, examPrompt, gradePrompt, groundingBlock, parsePercent, tutorSystemPrompt } from '../ai/prompts';
+import { formatSources, materialsFor, retrieve, sampleChunks, sourceSummary } from '../domain/retrieval';
 import type { ChatMsg } from '../ai/providers';
 import { Empty, Md } from '../ui/kit';
 import { useAI } from '../ui/useAI';
@@ -18,6 +19,8 @@ export default function ExamPage() {
   const [mode, setMode] = useState<Exam['mode']>('schriftlich');
   const [minutes, setMinutes] = useState(90);
   const [ownTask, setOwnTask] = useState('');
+  const [focus, setFocus] = useState('');
+  const materials = useLiveQuery(() => db.materials.where('profileId').equals(pid).toArray(), [pid]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const { run, busy, ui } = useAI();
   const subject = subjects?.find((s) => s.id === sid);
@@ -35,14 +38,19 @@ export default function ExamPage() {
   const start = async () => {
     if (!subject) return;
     let task = ownTask.trim();
+    // Prüfungsstoff = eigene Unterlagen: mit Schwerpunkt die passenden Stellen, sonst eine Auswahl quer durch
+    const docs = materialsFor(materials ?? [], subject.id);
+    const chunks = docs.length ? (focus.trim() ? retrieve(docs, focus, 14000).chunks : sampleChunks(docs, 14000)) : [];
+    const sources = chunks.length ? formatSources(chunks) : undefined;
     if (!task) {
-      const r = await run([{ role: 'system', content: tutorSystemPrompt({ profile, subject }) }, { role: 'user', content: examPrompt(profile, subject, mode, minutes) }], 'quiz');
+      const r = await run([{ role: 'system', content: tutorSystemPrompt({ profile, subject }) },
+        { role: 'user', content: examPrompt(profile, subject, mode, minutes) + (focus.trim() ? `\nSchwerpunkt: ${focus.trim()}.` : '') + (sources ? examFromSources(sources) : '') }], 'quiz');
       if (!r) return;
       task = r.text;
     }
     const id = uid();
-    await db.exams.add({ id, profileId: pid, subjectId: subject.id, mode, task, answer: '', plannedMin: minutes, startedAt: Date.now() });
-    setOwnTask(''); setActiveId(id);
+    await db.exams.add({ id, profileId: pid, subjectId: subject.id, mode, task, sources, sourceNames: chunks.length ? sourceSummary(chunks) : undefined, answer: '', plannedMin: minutes, startedAt: Date.now() });
+    setOwnTask(''); setFocus(''); setActiveId(id);
   };
 
   return (
@@ -55,6 +63,10 @@ export default function ExamPage() {
           <div><label className="label">Art</label><select className="input" value={mode} onChange={(e) => setMode(e.target.value as Exam['mode'])}><option>schriftlich</option><option>mündlich</option></select></div>
           <div><label className="label">Zeit (Min.)</label><input className="input" type="number" min={5} value={minutes} onChange={(e) => setMinutes(+e.target.value)} /></div>
         </div>
+        <div><label className="label">Schwerpunkt (optional)</label><input className="input" placeholder="z. B. Deckungsbeitragsrechnung, Zellatmung, Weimarer Republik" value={focus} onChange={(e) => setFocus(e.target.value)} /></div>
+        {(() => { const n = subject ? materialsFor(materials ?? [], subject.id).length : 0; return n
+          ? <p className="text-xs text-emerald-600 dark:text-emerald-400">📚 Die Aufgabe wird aus deinen Unterlagen erstellt ({n} {n === 1 ? 'Dokument' : 'Dokumente'}){focus.trim() ? ' – passend zum Schwerpunkt' : ' – Auswahl quer durch den Stoff'}. Korrigiert wird ebenfalls nach deinen Unterlagen.</p>
+          : <p className="rounded-xl bg-amber-500/10 p-2 text-xs text-amber-600 dark:text-amber-400">Für dieses Fach gibt es noch keine Unterlagen mit Text – die Aufgabe entsteht dann aus Allgemeinwissen.</p>; })()}
         <div><label className="label">Eigene Aufgabe / alte Klausur (optional)</label><textarea className="input h-24" placeholder="Leer lassen → KI erstellt eine realistische Aufgabe" value={ownTask} onChange={(e) => setOwnTask(e.target.value)} /></div>
         <button className="btn-primary w-full !py-3" disabled={busy} onClick={start}>{busy ? '…' : '▶ Simulation starten'}</button>
         <p className="muted text-xs">{mode === 'mündlich' ? 'Mündlich: Die KI agiert als Prüfungsausschuss und stellt nacheinander Rückfragen.' : 'Schriftlich: Timer läuft, danach KI-Korrektur mit Punkten, Fehleranalyse und Musterlösung.'} 100 XP ab 50 % der Prüfungszeit.</p>
@@ -91,7 +103,7 @@ function RunExam({ exam, onClose }: { exam: Exam; onClose: () => void }) {
     if (!subject || !reply.trim()) return;
     const msgs: ChatMsg[] = [...transcript, { role: 'user', content: reply.trim() }];
     setReply(''); setAnswer(JSON.stringify(msgs));
-    const r = await run([{ role: 'system', content: tutorSystemPrompt({ profile, subject }) + '\nDu bist jetzt Prüfungsausschuss. Bleib in der Rolle, stelle eine Frage nach der anderen.' },
+    const r = await run([{ role: 'system', content: tutorSystemPrompt({ profile, subject }) + (exam.sources ? groundingBlock(profile.name, exam.sources, false) : '') + '\nDu bist jetzt Prüfungsausschuss. Bleib in der Rolle, stelle eine Frage nach der anderen – nur zu Inhalten aus den Unterlagen.' },
       { role: 'assistant', content: exam.task }, ...msgs], 'quiz');
     if (r) setAnswer(JSON.stringify([...msgs, { role: 'assistant', content: r.text }]));
   };
@@ -99,7 +111,7 @@ function RunExam({ exam, onClose }: { exam: Exam; onClose: () => void }) {
   const submit = async () => {
     if (!subject) return;
     const ans = exam.mode === 'mündlich' ? transcript.map((m) => `${m.role === 'user' ? 'Prüfling' : 'Ausschuss'}: ${m.content}`).join('\n\n') : answer;
-    const r = await run([{ role: 'user', content: gradePrompt(profile, subject, exam.task, ans, exam.mode) }], 'grade');
+    const r = await run([{ role: 'user', content: gradePrompt(profile, subject, exam.task, ans, exam.mode, exam.sources) }], 'grade');
     await finishExam(profile.id, exam.id, { answer, feedback: r?.text, points: r ? parsePercent(r.text) : undefined });
   };
 
@@ -110,7 +122,7 @@ function RunExam({ exam, onClose }: { exam: Exam; onClose: () => void }) {
         <button className="text-sm text-violet-500" onClick={onClose}>← Zurück</button>
         {!done && <span className={`rounded-xl px-3 py-1 font-mono text-lg font-bold ${left < 300 ? 'bg-red-500/20 text-red-500' : 'bg-violet-500/15 text-violet-500'}`}>⏱ {String(mm).padStart(2, '0')}:{String(ss).padStart(2, '0')}</span>}
       </div>
-      <section className="card"><div className="label">Aufgabe · {subject?.name}</div><Md text={exam.task} /></section>
+      <section className="card"><div className="label">Aufgabe · {subject?.name}</div><Md text={exam.task} />{exam.sourceNames?.length ? <div className="muted mt-2 border-t border-slate-200 pt-1 text-[11px] dark:border-white/10">📎 Grundlage: {exam.sourceNames.join(' · ')}</div> : null}</section>
       {exam.mode === 'schriftlich' ? (
         <textarea className="input min-h-[300px]" readOnly={done} placeholder="Deine Bearbeitung … (wird automatisch gespeichert)" value={answer} onChange={(e) => setAnswer(e.target.value)} />
       ) : (

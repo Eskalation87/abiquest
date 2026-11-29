@@ -56,6 +56,9 @@ export interface Card {
   lapses: number;
   due: number; // ms
   lastGrade?: number;
+  /** Herkunft der Karte, z. B. „Skript KLR, S. 7“ */
+  source?: string;
+  materialId?: string;
 }
 
 export interface Review {
@@ -79,14 +82,18 @@ export interface Material {
   text?: string;
   textSource?: 'datei' | 'pdf' | 'ocr' | 'manuell';
   needsOcr?: boolean;
+  /** Abschnitte (studySections), aus denen schon Karten erzeugt wurden */
+  cardSections?: number[];
   addedAt: number;
 }
 
-export interface ChatMessage { role: 'user' | 'assistant' | 'system'; content: string; at: number; provider?: string }
+export interface ChatMessage { role: 'user' | 'assistant' | 'system'; content: string; at: number; provider?: string; sources?: string[] }
 export interface Chat {
   id: string;
   profileId: string;
   subjectId?: string;
+  /** '' = alle Unterlagen des Fachs, 'none' = ohne Unterlagen, sonst ein Dokument */
+  materialScope?: string;
   title: string;
   messages: ChatMessage[];
   updatedAt: number;
@@ -98,6 +105,9 @@ export interface Exam {
   subjectId: string;
   mode: 'schriftlich' | 'mündlich';
   task: string;
+  /** Auszüge aus den Unterlagen, auf denen die Aufgabe beruht */
+  sources?: string;
+  sourceNames?: string[];
   answer: string;
   feedback?: string;
   points?: number; // 0-100

@@ -5,6 +5,7 @@ import type { Chat } from '../db/types';
 import { checkAchievements } from '../domain/actions';
 import { QUICK_PROMPTS, tutorSystemPrompt } from '../ai/prompts';
 import { Md } from '../ui/kit';
+import { formatSources, materialsFor, retrieve, sourceSummary } from '../domain/retrieval';
 import { useAI } from '../ui/useAI';
 import { useAIStatus } from '../ui/useAIStatus';
 import { useApp } from '../ui/state';
@@ -28,7 +29,8 @@ export default function Tutor() {
   useEffect(() => {
     if (!arg) return;
     if (arg.startsWith('explain:')) { setChatId(null); setInput(`Ich habe diese Karteikarten falsch beantwortet. Erkläre mir die Inhalte bitte verständlich und frag mich danach kurz ab:\n- ${arg.slice(8).split(' || ').join('\n- ')}`); }
-    else { setSubjectId(arg); setChatId(null); }
+    else if (arg.startsWith('mat:')) { setSubjectId(''); setMaterialId(arg.slice(4)); setChatId(null); }
+    else { setSubjectId(arg); setMaterialId(''); setChatId(null); }
   }, [arg]);
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [chat?.messages.length, busy]);
 
@@ -41,14 +43,18 @@ export default function Tutor() {
       sid ? db.topics.where('subjectId').equals(sid).toArray() : Promise.resolve([]),
       db.cards.where('profileId').equals(pid).filter((c) => c.lapses >= 2 && (!sid || c.subjectId === sid)).limit(8).toArray(),
     ]);
-    const mat = materials?.find((m) => m.id === materialId);
-    let c: Chat = chat ?? { id: uid(), profileId: pid, subjectId: sid, title: text.slice(0, 60), messages: [], updatedAt: Date.now() };
+    const scope = chat ? chat.materialScope ?? '' : materialId;
+    let c: Chat = chat ?? { id: uid(), profileId: pid, subjectId: sid, materialScope: scope, title: text.slice(0, 60), messages: [], updatedAt: Date.now() };
     c = { ...c, messages: [...c.messages, { role: 'user', content: text.trim(), at: Date.now() }], updatedAt: Date.now() };
     await db.chats.put(c); setChatId(c.id);
-    const system = tutorSystemPrompt({ profile, subject, topics, weakCards, materialText: mat?.text });
+    // Unterlagen: passende Abschnitte zur Frage (inkl. der letzten Fragen, damit Rückfragen wie „einfacher bitte" funktionieren)
+    const pool = scope === 'none' ? [] : scope ? (materials ?? []).filter((m) => m.id === scope && m.text) : materialsFor(materials ?? [], sid);
+    const query = [...c.messages.filter((m) => m.role === 'user').slice(-3).map((m) => m.content), subject?.name ?? ''].join(' ');
+    const found = pool.length ? retrieve(pool, query) : null;
+    const system = tutorSystemPrompt({ profile, subject, topics, weakCards, sources: found?.chunks.length ? formatSources(found.chunks) : undefined, sourcesComplete: found?.complete });
     const r = await run([{ role: 'system', content: system }, ...c.messages.slice(-20).map((m) => ({ role: m.role, content: m.content }))], 'explain');
     if (r) {
-      c = { ...c, messages: [...c.messages, { role: 'assistant', content: r.text, at: Date.now(), provider: r.provider }], updatedAt: Date.now() };
+      c = { ...c, messages: [...c.messages, { role: 'assistant', content: r.text, at: Date.now(), provider: r.provider, sources: found ? sourceSummary(found.chunks) : [] }], updatedAt: Date.now() };
       await db.chats.put(c);
     }
     checkAchievements(pid);
@@ -74,9 +80,21 @@ export default function Tutor() {
       {!chat && (
         <div className="mb-3 grid grid-cols-2 gap-2">
           <select className="input" value={subjectId} onChange={(e) => setSubjectId(e.target.value)}><option value="">Alle Fächer</option>{subjects?.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
-          <select className="input" value={materialId} onChange={(e) => setMaterialId(e.target.value)}><option value="">Kein Material</option>{materials?.filter((m) => m.text && (!subjectId || m.subjectId === subjectId)).map((m) => <option key={m.id} value={m.id}>📎 {m.name}</option>)}</select>
+          <select className="input" value={materialId} onChange={(e) => setMaterialId(e.target.value)}>
+            <option value="">📚 Alle meine Unterlagen{subjectId ? ' (Fach)' : ''}</option>
+            {materialsFor(materials ?? [], subjectId || undefined).map((m) => <option key={m.id} value={m.id}>📎 Nur: {m.name}</option>)}
+            <option value="none">🚫 Ohne Unterlagen</option>
+          </select>
         </div>
       )}
+      {(() => {
+        const scope = chat ? chat.materialScope ?? '' : materialId;
+        const n = scope === 'none' ? 0 : scope ? 1 : materialsFor(materials ?? [], (chat?.subjectId ?? subjectId) || undefined).length;
+        return scope === 'none'
+          ? <p className="muted mb-2 text-xs">🚫 Ohne Unterlagen – der Tutor antwortet aus Allgemeinwissen.</p>
+          : n ? <p className="mb-2 text-xs text-emerald-600 dark:text-emerald-400">📚 Antworten stützen sich auf {n === 1 ? '1 Dokument' : `${n} Dokumente`} aus deinen Unterlagen.</p>
+            : <p className="mb-2 rounded-xl bg-amber-500/10 p-2 text-xs text-amber-600 dark:text-amber-400">Für {(chat?.subjectId ?? subjectId) ? 'dieses Fach' : 'dieses Profil'} gibt es noch keine Unterlagen mit Text. Lade sie unter 📎 Materialien hoch – bis dahin antwortet der Tutor aus Allgemeinwissen.</p>;
+      })()}
       <div className="flex-1 space-y-3 overflow-y-auto rounded-2xl bg-slate-100/60 p-3 dark:bg-white/[0.02]">
         {!chat?.messages.length && (
           <div className="py-8 text-center">
@@ -88,6 +106,9 @@ export default function Tutor() {
           <div key={i} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
             <div className={`max-w-[85%] rounded-2xl px-4 py-2 ${m.role === 'user' ? 'bg-violet-600 text-white' : 'bg-white dark:bg-white/10'}`}>
               {m.role === 'assistant' ? <Md text={m.content} /> : <div className="whitespace-pre-wrap text-sm">{m.content}</div>}
+              {m.role === 'assistant' && m.sources && (m.sources.length
+                ? <div className="mt-2 border-t border-slate-200 pt-1 text-[11px] opacity-70 dark:border-white/10">📎 Quellen: {m.sources.join(' · ')}</div>
+                : <div className="mt-2 text-[11px] opacity-60">ℹ️ Ohne Unterlagen beantwortet</div>)}
               {m.provider && <div className="mt-1 text-[10px] opacity-50">{m.provider}</div>}
             </div>
           </div>

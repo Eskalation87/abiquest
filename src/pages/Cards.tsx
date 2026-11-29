@@ -4,7 +4,8 @@ import { db } from '../db/db';
 import type { Card } from '../db/types';
 import { addCards, finishSession, gradeCard } from '../domain/actions';
 import { parseCardLines } from '../domain/srs';
-import { cardsPrompt } from '../ai/prompts';
+import { cardsFromTextPrompt, cardsPrompt } from '../ai/prompts';
+import { formatSources, materialsFor, retrieve, sourceSummary, studySections } from '../domain/retrieval';
 import { Bar, Empty, Md } from '../ui/kit';
 import { useAI } from '../ui/useAI';
 import { useApp } from '../ui/state';
@@ -14,20 +15,20 @@ export default function Cards() {
   const pid = profile.id;
   const subjects = useLiveQuery(() => db.subjects.where('profileId').equals(pid).sortBy('order'), [pid]);
   const cards = useLiveQuery(() => db.cards.where('profileId').equals(pid).toArray(), [pid]);
-  const [view, setView] = useState<{ kind: 'overview' } | { kind: 'review'; subjectId?: string } | { kind: 'new'; subjectId?: string; topicId?: string } | { kind: 'list'; subjectId: string }>({ kind: 'overview' });
+  const [view, setView] = useState<{ kind: 'overview' } | { kind: 'review'; subjectId?: string } | { kind: 'new'; subjectId?: string; topicId?: string; materialId?: string } | { kind: 'list'; subjectId: string }>({ kind: 'overview' });
 
   useEffect(() => {
     if (!arg) return;
-    const [k, s, t] = arg.split(':');
+    const [k, s, t, m] = arg.split(':');
     if (k === 'review') setView({ kind: 'review', subjectId: s });
-    if (k === 'new') setView({ kind: 'new', subjectId: s, topicId: t });
+    if (k === 'new') setView({ kind: 'new', subjectId: s || undefined, topicId: t || undefined, materialId: m || undefined });
   }, [arg]);
 
   if (!subjects || !cards) return null;
   const now = Date.now();
 
   if (view.kind === 'review') return <Review subjectId={view.subjectId} onDone={() => setView({ kind: 'overview' })} />;
-  if (view.kind === 'new') return <NewCards subjectId={view.subjectId ?? subjects[0]?.id} topicId={view.topicId} onDone={() => setView({ kind: 'overview' })} />;
+  if (view.kind === 'new') return <NewCards subjectId={view.subjectId ?? subjects[0]?.id} topicId={view.topicId} materialId={view.materialId} onDone={() => setView({ kind: 'overview' })} />;
   if (view.kind === 'list') return <CardList subjectId={view.subjectId} onBack={() => setView({ kind: 'overview' })} />;
 
   const dueAll = cards.filter((c) => c.due <= now).length;
@@ -126,7 +127,7 @@ function Review({ subjectId, onDone }: { subjectId?: string; onDone: () => void 
       <div className="card min-h-[260px] cursor-pointer select-none p-6" onClick={() => setShow(true)}>
         <div className="label">Frage</div>
         <Md text={c.front} />
-        {show ? <><hr className="my-4 border-slate-200 dark:border-white/10" /><div className="label">Antwort</div><Md text={c.back} /></> : <p className="muted mt-10 text-center">Erst selbst überlegen (Active Recall) – dann tippen oder Leertaste</p>}
+        {show ? <><hr className="my-4 border-slate-200 dark:border-white/10" /><div className="label">Antwort</div><Md text={c.back} />{c.source && <div className="muted mt-3 text-xs">📎 {c.source}</div>}</> : <p className="muted mt-10 text-center">Erst selbst überlegen (Active Recall) – dann tippen oder Leertaste</p>}
       </div>
       {show ? (
         <div className="grid grid-cols-4 gap-2">
@@ -139,29 +140,90 @@ function Review({ subjectId, onDone }: { subjectId?: string; onDone: () => void 
   );
 }
 
-function NewCards({ subjectId, topicId, onDone }: { subjectId?: string; topicId?: string; onDone: () => void }) {
+function NewCards({ subjectId, topicId, materialId, onDone }: { subjectId?: string; topicId?: string; materialId?: string; onDone: () => void }) {
   const { profile, toast } = useApp();
   const subjects = useLiveQuery(() => db.subjects.where('profileId').equals(profile.id).sortBy('order'), [profile.id]);
+  const materials = useLiveQuery(() => db.materials.where('profileId').equals(profile.id).toArray(), [profile.id]);
   const [sid, setSid] = useState(subjectId ?? '');
   const topics = useLiveQuery(() => (sid ? db.topics.where('subjectId').equals(sid).toArray() : []), [sid]);
   const [tid, setTid] = useState(topicId ?? '');
+  const [mid, setMid] = useState(materialId ?? '');
+  const [sec, setSec] = useState(0);
+  const [count, setCount] = useState(12);
   const [front, setFront] = useState(''); const [back, setBack] = useState('');
   const [bulk, setBulk] = useState('');
+  const [draft, setDraft] = useState<{ front: string; back: string; source?: string; materialId?: string }[]>([]);
+  const [draftSection, setDraftSection] = useState<{ mid: string; sec: number } | null>(null);
   const { run, busy, ui } = useAI();
   const parsed = useMemo(() => parseCardLines(bulk), [bulk]);
   useEffect(() => { if (!sid && subjects?.[0]) setSid(subjects[0].id); }, [subjects, sid]);
 
-  const save = async (items: { front: string; back: string }[]) => {
+  const docs = useMemo(() => materialsFor(materials ?? [], sid || undefined), [materials, sid]);
+  // Material aus „🃏 Karten" im Materialbereich: Fach automatisch passend setzen
+  useEffect(() => {
+    const m = materials?.find((x) => x.id === materialId);
+    if (m?.subjectId) setSid(m.subjectId);
+  }, [materials, materialId]);
+  useEffect(() => {
+    const pre = materials?.find((x) => x.id === materialId);
+    if (pre && mid === materialId && pre.subjectId && pre.subjectId !== sid) return; // Fach wird gleich umgestellt
+    if (docs.length && !docs.some((d) => d.id === mid)) { setMid(docs[0].id); setSec(0); }
+  }, [docs, mid, materials, materialId, sid]);
+  const doc = docs.find((d) => d.id === mid);
+  const sections = useMemo(() => (doc ? studySections(doc) : []), [doc]);
+  const nextOpen = (d = doc) => { const done = new Set(d?.cardSections ?? []); return Math.max(0, sections.findIndex((_, i) => !done.has(i))); };
+  useEffect(() => { setSec(nextOpen()); }, [doc?.id, sections.length]);
+
+  const save = async (items: { front: string; back: string; source?: string; materialId?: string }[]) => {
     if (!sid || !items.length) return;
     const n = await addCards(profile.id, sid, items, tid || undefined);
     toast(`${n} Karte(n) gespeichert`);
   };
-  const gen = async () => {
-    const s = subjects?.find((x) => x.id === sid); const t = topics?.find((x) => x.id === tid);
-    const r = await run([{ role: 'user', content: cardsPrompt(s?.name ?? '', t?.name ?? s?.name ?? '') }], 'cards');
-    if (r) setBulk(r.text);
+
+  const genFromSection = async () => {
+    const s = subjects?.find((x) => x.id === sid); const part = sections[sec];
+    if (!doc || !part) return;
+    const label = `${doc.name}${part.pages ? `, S. ${part.pages}` : ''}`;
+    const r = await run([{ role: 'user', content: cardsFromTextPrompt(s?.name ?? '', label, part.text, count) }], 'cards');
+    if (!r) return;
+    const items = parseCardLines(r.text);
+    if (!items.length) { toast('Die KI-Antwort enthielt keine lesbaren Karten. Bitte erneut versuchen.'); return; }
+    setDraft(items.map((i) => ({ front: i.front, back: i.back, materialId: doc.id, source: `${doc.name}${i.page ? `, S. ${i.page}` : part.pages ? `, S. ${part.pages}` : ''}` })));
+    setDraftSection({ mid: doc.id, sec });
   };
 
+  const genFromTopic = async () => {
+    const s = subjects?.find((x) => x.id === sid); const t = topics?.find((x) => x.id === tid);
+    const topic = t?.name ?? s?.name ?? '';
+    if (docs.length) {
+      const found = retrieve(docs, `${topic} ${s?.name ?? ''}`, 14000);
+      const r = await run([{ role: 'user', content: cardsFromTextPrompt(s?.name ?? '', `Auszüge zum Thema „${topic}“`, formatSources(found.chunks), count) }], 'cards');
+      if (!r) return;
+      const items = parseCardLines(r.text);
+      const names = sourceSummary(found.chunks);
+      setDraft(items.map((i) => ({ front: i.front, back: i.back, source: names.length === 1 ? names[0] : `Unterlagen zum Thema ${topic}` })));
+      setDraftSection(null);
+    } else {
+      const r = await run([{ role: 'user', content: cardsPrompt(s?.name ?? '', topic, count) }], 'cards');
+      if (!r) return;
+      setDraft(parseCardLines(r.text).map((i) => ({ front: i.front, back: i.back, source: 'Allgemeinwissen (keine Unterlagen)' })));
+      setDraftSection(null);
+    }
+  };
+
+  const takeDraft = async () => {
+    await save(draft);
+    if (draftSection) {
+      const m = await db.materials.get(draftSection.mid);
+      const done = [...new Set([...(m?.cardSections ?? []), draftSection.sec])].sort((a, b) => a - b);
+      await db.materials.update(draftSection.mid, { cardSections: done });
+      const next = sections.findIndex((_, i) => !done.includes(i));
+      if (next >= 0) setSec(next);
+    }
+    setDraft([]); setDraftSection(null);
+  };
+
+  const doneSet = new Set(doc?.cardSections ?? []);
   return (
     <div className="space-y-4">
       {ui}
@@ -171,6 +233,55 @@ function NewCards({ subjectId, topicId, onDone }: { subjectId?: string; topicId?
         <div><label className="label">Fach</label><select className="input" value={sid} onChange={(e) => { setSid(e.target.value); setTid(''); }}>{subjects?.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></div>
         <div><label className="label">Thema</label><select className="input" value={tid} onChange={(e) => setTid(e.target.value)}><option value="">– ohne –</option>{topics?.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></div>
       </div>
+
+      <section className="card space-y-3">
+        <h2 className="h2">📚 Aus deinen Unterlagen</h2>
+        {!docs.length ? (
+          <p className="rounded-xl bg-amber-500/10 p-2 text-xs text-amber-600 dark:text-amber-400">Für dieses Fach gibt es noch keine Unterlagen mit Text. Lade unter 📎 Materialien ein Studienheft oder Skript hoch und ordne es dem Fach zu – dann entstehen die Karten genau aus deinem Prüfungsstoff.</p>
+        ) : (
+          <>
+            <div><label className="label">Dokument</label><select className="input" value={mid} onChange={(e) => setMid(e.target.value)}>{docs.map((d) => { const n = studySections(d).length; const k = d.cardSections?.length ?? 0; return <option key={d.id} value={d.id}>{d.name} ({k}/{n} Abschnitte erledigt)</option>; })}</select></div>
+            {sections.length > 0 && (
+              <div>
+                <label className="label">Abschnitt</label>
+                <select className="input" value={sec} onChange={(e) => setSec(+e.target.value)}>
+                  {sections.map((p) => <option key={p.index} value={p.index}>{doneSet.has(p.index) ? '✓ ' : ''}Abschnitt {p.index + 1}{p.pages ? ` · S. ${p.pages}` : ''} – {p.preview}</option>)}
+                </select>
+                <div className="mt-2"><Bar value={sections.length ? doneSet.size / sections.length : 0} color="bg-emerald-500" /></div>
+                <p className="muted mt-1 text-xs">{doneSet.size} von {sections.length} Abschnitten in Karten umgewandelt. Arbeite das Heft Abschnitt für Abschnitt durch.</p>
+              </div>
+            )}
+            <div className="flex flex-wrap items-center gap-2">
+              <select className="input !w-auto" value={count} onChange={(e) => setCount(+e.target.value)}>{[6, 12, 20, 30].map((n) => <option key={n} value={n}>bis {n} Karten</option>)}</select>
+              <button className="btn-primary" disabled={busy || !sections.length} onClick={genFromSection}>{busy ? '⏳ Erzeuge …' : '✨ Karten aus diesem Abschnitt'}</button>
+            </div>
+          </>
+        )}
+        <button className="text-xs text-violet-500 disabled:opacity-50" disabled={busy} onClick={genFromTopic}>
+          {docs.length ? `… oder Karten zum ${tid ? 'gewählten Thema' : 'Fach'} aus allen passenden Stellen der Unterlagen` : '… oder ohne Unterlagen aus Allgemeinwissen erzeugen'}
+        </button>
+      </section>
+
+      {draft.length > 0 && (
+        <section className="card space-y-2 border-violet-500/50">
+          <div className="flex items-center justify-between"><h2 className="h2">Vorschau ({draft.length})</h2><button className="text-xs text-slate-400" onClick={() => { setDraft([]); setDraftSection(null); }}>verwerfen</button></div>
+          <p className="muted text-xs">Prüfe die Karten kurz. Was nicht passt, mit ✕ entfernen oder direkt im Text korrigieren.</p>
+          {draft.map((c, i) => (
+            <div key={i} className="rounded-xl bg-slate-50 p-2 dark:bg-white/5">
+              <div className="flex gap-2">
+                <div className="min-w-0 flex-1 space-y-1">
+                  <textarea className="input h-14 text-sm" value={c.front} onChange={(e) => setDraft(draft.map((x, j) => (j === i ? { ...x, front: e.target.value } : x)))} />
+                  <textarea className="input h-14 text-sm" value={c.back} onChange={(e) => setDraft(draft.map((x, j) => (j === i ? { ...x, back: e.target.value } : x)))} />
+                </div>
+                <button className="self-start text-red-500" onClick={() => setDraft(draft.filter((_, j) => j !== i))}>✕</button>
+              </div>
+              {c.source && <div className="muted mt-1 text-[11px]">📎 {c.source}</div>}
+            </div>
+          ))}
+          <button className="btn-primary w-full" disabled={!draft.length} onClick={takeDraft}>{draft.length} Karte(n) übernehmen</button>
+        </section>
+      )}
+
       <section className="card space-y-2">
         <h2 className="h2">Einzelne Karte</h2>
         <textarea className="input h-20" placeholder="Frage / Begriff" value={front} onChange={(e) => setFront(e.target.value)} />
@@ -178,9 +289,9 @@ function NewCards({ subjectId, topicId, onDone }: { subjectId?: string; topicId?
         <button className="btn-primary" disabled={!front.trim() || !back.trim()} onClick={async () => { await save([{ front, back }]); setFront(''); setBack(''); }}>Speichern</button>
       </section>
       <section className="card space-y-2">
-        <div className="flex items-center justify-between"><h2 className="h2">Viele auf einmal</h2><button className="btn-ghost text-xs" disabled={busy} onClick={gen}>✨ Mit KI erzeugen</button></div>
+        <h2 className="h2">Viele auf einmal einfügen</h2>
         <p className="muted text-xs">Eine Karte pro Zeile: <code>Frage | Antwort</code> – oder ein JSON-Array von einer KI einfügen.</p>
-        <textarea className="input h-40 font-mono text-xs" value={bulk} onChange={(e) => setBulk(e.target.value)} placeholder={'Deckungsbeitrag | Erlös minus variable Kosten\nIncoterm FCA | Free Carrier – Übergabe an Frachtführer am benannten Ort'} />
+        <textarea className="input h-32 font-mono text-xs" value={bulk} onChange={(e) => setBulk(e.target.value)} placeholder={'Deckungsbeitrag | Erlös minus variable Kosten\nIncoterm FCA | Free Carrier – Übergabe an Frachtführer am benannten Ort'} />
         <button className="btn-primary" disabled={!parsed.length} onClick={async () => { await save(parsed); setBulk(''); }}>{parsed.length} Karte(n) übernehmen</button>
       </section>
     </div>
@@ -199,6 +310,7 @@ function CardList({ subjectId, onBack }: { subjectId: string; onBack: () => void
         <div key={c.id} className="card space-y-2">
           <textarea className="input h-16 text-sm" defaultValue={c.front} onBlur={(e) => db.cards.update(c.id, { front: e.target.value })} />
           <textarea className="input h-16 text-sm" defaultValue={c.back} onBlur={(e) => db.cards.update(c.id, { back: e.target.value })} />
+          {c.source && <div className="muted text-xs">📎 {c.source}</div>}
           <div className="muted flex items-center justify-between text-xs"><span>Intervall {c.interval} T. · {c.lapses}× falsch · fällig {new Date(c.due).toLocaleDateString('de-DE')}</span><button className="text-red-500" onClick={() => confirm('Karte löschen?') && db.cards.delete(c.id)}>Löschen</button></div>
         </div>
       ))}

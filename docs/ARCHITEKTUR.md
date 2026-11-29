@@ -135,3 +135,14 @@ Hinweis: „Personalmanagement“ und „Projektmanagement“ sind keine eigenen
 - PDFs mit Textebene: pdf.js liest den Text beim Hochladen automatisch aus.
 - Scans und Fotos: Tesseract-OCR (deutsch) auf Knopfdruck, komplett lokal im Browser. Die Dateien (Worker, WASM-Kern, Sprachdaten) liegen selbst gehostet unter `ocr/` (siehe `scripts/copy-ocr.mjs`), es werden keine fremden Server kontaktiert.
 - Erkannter Text ist editierbar und steht dem Tutor als Kontext zur Verfügung.
+
+## 10. Unterlagen als Prüfungsstoff (Retrieval)
+
+Alle KI-Funktionen stützen sich auf die hochgeladenen Unterlagen (`src/domain/retrieval.ts`, läuft auf dem Gerät):
+
+- **Zerlegung:** Dokumenttext → Abschnitte (~1.800 Zeichen) mit Seitenangabe aus den `--- Seite N ---`-Marken.
+- **Suche:** BM25 mit einfacher deutscher Normalisierung (Umlaute, Endungen, Teilwörter für Komposita).
+- **Tutor:** Standard „Alle meine Unterlagen" des Fachs (inkl. nicht zugeordneter). Passen alle Unterlagen in ~24.000 Zeichen, gehen sie vollständig mit, sonst die passendsten Abschnitte zur Frage und den letzten Fragen. Regeln im Prompt: Unterlagen haben Vorrang, Quellen nennen, Fehlendes ausdrücklich sagen, Zusatzwissen kennzeichnen. Quellen erscheinen unter jeder Antwort.
+- **Karteikarten:** Dokument in Lernabschnitte (~9.000 Zeichen); Karten ausschließlich aus dem Abschnittstext, mit Seitenangabe an der Karte (`Card.source`). Erledigte Abschnitte werden je Dokument gespeichert (`Material.cardSections`).
+- **Prüfungen:** Aufgabe aus Abschnitten der Unterlagen (Schwerpunkt → Suche, sonst Zufallsauswahl); dieselben Auszüge werden an der Prüfung gespeichert (`Exam.sources`) und für mündliche Rückfragen und Korrektur verwendet.
+- Ohne Unterlagen wird das sichtbar angezeigt, und die KI weist auf Allgemeinwissen hin.

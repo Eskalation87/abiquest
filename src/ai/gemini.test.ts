@@ -88,3 +88,21 @@ describe('Gemini Modellwahl', () => {
     expect(r.text).toBe('Antwort');
   });
 });
+
+describe('Gemini Denk-Einstellung', () => {
+  it('sendet niedrigen Denkaufwand und fällt bei Ablehnung ohne zurück', async () => {
+    const { saveAIConfig } = await import('./providers');
+    await saveAIConfig({ geminiKey: 'K11', geminiModel: 'gemini-3.8-flash', geminiBlocked: [] });
+    const bodies: Record<string, unknown>[] = [];
+    vi.stubGlobal('fetch', vi.fn((_url: string, init?: RequestInit) => {
+      const b = JSON.parse(init!.body as string); bodies.push(b);
+      return b.generationConfig.thinkingConfig
+        ? json({ error: { message: 'Invalid JSON payload received. Unknown name "thinkingLevel" at generation_config.thinking_config' } }, 400)
+        : json({ candidates: [{ content: { parts: [{ text: 'OK' }] } }] });
+    }));
+    const r = await geminiChat('K11', { messages: [{ role: 'user', content: 'x' }] });
+    expect(r.text).toBe('OK');
+    expect((bodies[0].generationConfig as { thinkingConfig: unknown }).thinkingConfig).toEqual({ thinkingLevel: 'low' });
+    expect((bodies[1].generationConfig as { thinkingConfig?: unknown }).thinkingConfig).toBeUndefined();
+  });
+});

@@ -93,7 +93,8 @@ export default function Materials() {
                 ? <button className="btn-ghost !py-1 text-xs" onClick={() => recognize(m)}>📄 Text auslesen</button>
                 : <button className={`${m.needsOcr || (isImage(m.mime, m.name) && !m.text) ? 'btn-primary' : 'btn-ghost'} !py-1 text-xs`} onClick={() => recognize(m, true)}>🔍 {m.text ? 'OCR erneut' : 'Texterkennung (OCR)'}</button>)}
               <button className="btn-ghost !py-1 text-xs" onClick={() => setPreview(preview === m.id ? null : m.id)}>{m.text ? 'Text ansehen' : '＋ Text'}</button>
-              {m.text && <button className="btn-ghost !py-1 text-xs" onClick={() => go('tutor', m.subjectId)}>💬 Tutor</button>}
+              {m.text && <button className="btn-ghost !py-1 text-xs" onClick={() => go('tutor', `mat:${m.id}`)}>💬 Tutor</button>}
+              {m.text && <button className="btn-ghost !py-1 text-xs" onClick={() => go('cards', `new:${m.subjectId ?? ''}::${m.id}`)}>🃏 Karten</button>}
             </div>
             {preview === m.id && <textarea key={m.text?.length} className="input h-48 text-xs" defaultValue={m.text} placeholder="Text hier einfügen oder korrigieren – dann kann der Tutor damit Lernzettel, Karten und Fragen erstellen." onBlur={(e) => e.target.value !== (m.text ?? '') && db.materials.update(m.id, { text: e.target.value, textSource: m.textSource ?? 'manuell' })} />}
           </div>

@@ -1,7 +1,32 @@
 import type { Card, Profile, Subject, Topic } from '../db/types';
 import { AFB, HH_EXTERN_INFO, WFW_EXAM_INFO, WFW_PRACTICE_CONTEXT } from '../domain/curriculum';
 
-export interface TutorContext { profile: Profile; subject?: Subject; topics?: Topic[]; weakCards?: Card[]; materialText?: string }
+export interface TutorContext {
+  profile: Profile; subject?: Subject; topics?: Topic[]; weakCards?: Card[];
+  /** Formatierte Auszüge aus den eigenen Unterlagen (formatSources) */
+  sources?: string;
+  /** true = Unterlagen vollständig, false = nur passende Auszüge */
+  sourcesComplete?: boolean;
+}
+
+/** Regeln, damit sich die KI an die hochgeladenen Unterlagen hält. */
+export function groundingBlock(name: string, sources: string, complete: boolean) {
+  return [
+    '',
+    '## Unterlagen = Prüfungsstoff',
+    `Die folgenden Auszüge stammen aus den Unterlagen, die ${name} hochgeladen hat (Studienhefte, Skripte, Arbeitsblätter). Sie sind der Prüfungsstoff und haben Vorrang vor deinem Allgemeinwissen.`,
+    'Regeln:',
+    '1. Stütze jede Antwort auf diese Unterlagen. Übernimm ihre Begriffe, Definitionen, Formeln, Gliederungen und Beispiele.',
+    '2. Nenne bei inhaltlichen Aussagen kurz die Quelle in Klammern, z. B. (Skript KLR, S. 7).',
+    '3. Steht etwas nicht in den Unterlagen, sag das ausdrücklich („Dazu steht in deinen Unterlagen nichts.“). Ergänze nur, wenn es wirklich hilft, kurz Allgemeinwissen und kennzeichne es als „Zusatzwissen – nicht aus deinen Unterlagen“.',
+    '4. Weicht dein Wissen von den Unterlagen ab, gilt für die Prüfung die Darstellung der Unterlagen; weise höchstens kurz auf den Unterschied hin.',
+    '5. Übungsfragen und Abfragen nur zu Inhalten, die in den Unterlagen stehen.',
+    complete ? 'Du erhältst die Unterlagen vollständig.' : 'Du erhältst nur die zur aktuellen Frage passendsten Auszüge, nicht die vollständigen Unterlagen. Sag deshalb „in den vorliegenden Auszügen“, wenn du etwas nicht findest.',
+    '"""',
+    sources,
+    '"""',
+  ].join('\n');
+}
 
 export function tutorSystemPrompt(c: TutorContext) {
   const p = c.profile;
@@ -30,7 +55,8 @@ export function tutorSystemPrompt(c: TutorContext) {
     if (open?.length) base.push(`Offene Themen: ${open.join(', ')}.`);
   }
   if (c.weakCards?.length) base.push(`Bekannte Schwächen (oft falsch beantwortet): ${c.weakCards.map((w) => `„${w.front}“`).join('; ')}.`);
-  if (c.materialText) base.push(`Auszug aus eigenem Unterrichtsmaterial:\n"""\n${c.materialText.slice(0, 4000)}\n"""`);
+  if (c.sources) base.push(groundingBlock(p.name, c.sources, !!c.sourcesComplete));
+  else base.push('Für diese Frage liegen keine eigenen Unterlagen vor. Antworte aus Allgemeinwissen und weise am Ende kurz darauf hin, dass die Antwort nicht aus den Unterlagen stammt.');
   return base.join('\n');
 }
 
@@ -43,9 +69,26 @@ export const QUICK_PROMPTS = [
   'Wie würde das in einer echten Prüfung gefragt werden?',
 ];
 
+/** Karteikarten ausschließlich aus einem Textabschnitt der Unterlagen. */
+export function cardsFromTextPrompt(subject: string, source: string, text: string, n = 12) {
+  return `Erstelle bis zu ${n} Karteikarten für das Fach „${subject}“ AUSSCHLIESSLICH aus dem folgenden Abschnitt meiner Unterlagen (${source}).\n` +
+    'Regeln:\n' +
+    '- Nur Inhalte, die im Text stehen. Nichts ergänzen, nichts erfinden. Ist der Text unergiebig (z. B. Inhaltsverzeichnis), erstelle entsprechend weniger Karten.\n' +
+    '- Wähle das Prüfungsrelevante: Definitionen, Merkmale, Unterschiede, Ursachen/Folgen, Formeln und Rechenschritte, Abläufe, wichtige Zahlen.\n' +
+    '- Eine Karte = ein Lerninhalt. Frage eindeutig und ohne Kontext verständlich, Antwort knapp, Fachbegriffe genau wie im Text.\n' +
+    '- Gib zu jeder Karte die Seite an, falls im Text eine Seitenmarke („--- Seite N ---“ oder [Quelle: …, S. N]) steht.\n' +
+    'Antworte NUR mit einem JSON-Array: [{"front":"Frage","back":"Antwort","seite":"7"}]\n\n' +
+    `TEXT:\n"""\n${text}\n"""`;
+}
+
 export function cardsPrompt(subject: string, topic: string, n = 10) {
   return `Erstelle ${n} Karteikarten zum Thema „${topic}“ im Fach „${subject}“. ` +
     'Antworte NUR mit einem JSON-Array der Form [{"front":"Frage","back":"Antwort"}]. Antworten kurz und prüfungsrelevant.';
+}
+
+export function examFromSources(sources: string) {
+  return '\n\nWICHTIG: Die Aufgabe muss sich ausschließlich auf Inhalte aus den folgenden Auszügen meiner Unterlagen stützen (das ist mein Prüfungsstoff). ' +
+    'Nutze deren Begriffe und Schwerpunkte und frage nichts ab, was dort nicht behandelt wird. Die Situation bzw. Fallbeschreibung darfst du frei gestalten.\n"""\n' + sources + '\n"""';
 }
 
 export function examPrompt(p: Profile, s: Subject, mode: 'schriftlich' | 'mündlich', minutes: number) {
@@ -63,14 +106,16 @@ export function examPrompt(p: Profile, s: Subject, mode: 'schriftlich' | 'mündl
       'Gib mir eine Aufgabe mit Vorbereitungszeit, warte auf meinen Vortrag, dann stelle anspruchsvolle Rückfragen (Transfer, Begründung). Immer nur eine Frage auf einmal.';
 }
 
-export function gradePrompt(p: Profile, s: Subject, task: string, answer: string, mode: 'schriftlich' | 'mündlich') {
+export function gradePrompt(p: Profile, s: Subject, task: string, answer: string, mode: 'schriftlich' | 'mündlich', sources?: string) {
   const crit = mode === 'mündlich'
     ? 'Fachwissen, Ausdruck, Argumentation, Transfer, Struktur, Selbstständigkeit'
     : p.type === 'wfw' ? 'fachliche Richtigkeit, Vollständigkeit, Rechenweg, Praxisbezug (IHK-Punkteschema 0–100, bestanden ab 50)'
       : 'Anforderungsbereiche I–III, fachliche Richtigkeit, Darstellung (Notenpunkte 0–15 und Prozent)';
   return `Bewerte meine Bearbeitung der folgenden Prüfungsaufgabe im Fach ${s.name}. Kriterien: ${crit}.\n` +
     'Gib: 1) Punkte pro Teilaufgabe, 2) Gesamt in Prozent als Zeile "GESAMT: xx %", 3) Fehler und Verbesserungen, 4) eine kurze Musterlösung.\n\n' +
-    `AUFGABE:\n${task}\n\nMEINE ANTWORT:\n${answer}`;
+    (sources ? 'Maßstab für fachliche Richtigkeit und Musterlösung sind meine Unterlagen (Auszüge unten). Weicht meine Antwort davon ab, ist das ein Fehler. Nenne in der Musterlösung die Quelle.\n\n' : '') +
+    `AUFGABE:\n${task}\n\nMEINE ANTWORT:\n${answer}` +
+    (sources ? `\n\nUNTERLAGEN:\n"""\n${sources}\n"""` : '');
 }
 
 export const parsePercent = (t: string) => {

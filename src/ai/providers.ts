@@ -173,8 +173,32 @@ async function geminiModels(key: string): Promise<string[]> {
   return models;
 }
 
-async function geminiOnce(key: string, model: string, body: string, timeoutMs: number, signal?: AbortSignal): Promise<ChatResponse> {
-  const j = await geminiFetch(key, `models/${model}:generateContent`, { method: 'POST', body }, timeoutMs, signal);
+/** Modelle, die die Denk-Einstellung nicht akzeptieren (merken, um Fehlversuche zu sparen). */
+const noThinkingCfg = new Set<string>();
+/** Weniger „Nachdenken" = deutlich schnellere Antworten; für Lernerklärungen reicht das. */
+export function thinkingConfig(model: string): Record<string, unknown> | undefined {
+  if (noThinkingCfg.has(model)) return undefined;
+  if (/gemini-[3-9]/.test(model)) return { thinkingLevel: 'low' };
+  if (/gemini-2\.5-flash/.test(model)) return { thinkingBudget: 0 };
+  return undefined;
+}
+
+interface GeminiPayload { systemInstruction?: unknown; contents: unknown; generationConfig: Record<string, unknown> }
+
+async function geminiOnce(key: string, model: string, payload: GeminiPayload, timeoutMs: number, signal?: AbortSignal): Promise<ChatResponse> {
+  const tc = thinkingConfig(model);
+  const body = JSON.stringify(tc ? { ...payload, generationConfig: { ...payload.generationConfig, thinkingConfig: tc } } : payload);
+  let j;
+  try {
+    j = await geminiFetch(key, `models/${model}:generateContent`, { method: 'POST', body }, timeoutMs, signal);
+  } catch (e) {
+    // Modell kennt die Denk-Einstellung nicht → einmal ohne wiederholen
+    if (tc && /thinking/i.test((e as Error).message)) {
+      noThinkingCfg.add(model);
+      return geminiOnce(key, model, payload, timeoutMs, signal);
+    }
+    throw e;
+  }
   const text = (j.candidates?.[0]?.content?.parts ?? []).filter((x: { thought?: boolean }) => !x.thought).map((x: { text?: string }) => x.text ?? '').join('');
   if (!text) throw new Error(`keine Antwort (${j.candidates?.[0]?.finishReason ?? j.promptFeedback?.blockReason ?? 'leer'})`);
   return { text, provider: 'gemini', model, inTok: j.usageMetadata?.promptTokenCount, outTok: j.usageMetadata?.candidatesTokenCount };
@@ -189,7 +213,7 @@ async function geminiOnce(key: string, model: string, body: string, timeoutMs: n
 export async function geminiChat(key: string, req: ChatRequest, timeoutMs = 45000): Promise<ChatResponse> {
   const sys = req.messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
   const contents = req.messages.filter((m) => m.role !== 'system').map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
-  const body = JSON.stringify({ ...(sys ? { systemInstruction: { parts: [{ text: sys }] } } : {}), contents, generationConfig: { temperature: req.temperature ?? 0.6 } });
+  const body: GeminiPayload = { ...(sys ? { systemInstruction: { parts: [{ text: sys }] } } : {}), contents, generationConfig: { temperature: req.temperature ?? 0.6 } };
   const cfg = await getAIConfig();
   const sameKey = cfg.geminiKey === key;
   const blocked = new Set(sameKey ? cfg.geminiBlocked ?? [] : []);
