@@ -142,6 +142,8 @@ export interface AIConfig {
   selectedModel: string;
   taskModels: Partial<Record<AITask, string>>; // "providerId::model"
   externalTarget: 'chatgpt' | 'claude' | 'gemini';
+  /** Optional: Gemini-Schlüssel, nur auf diesem Gerät gespeichert (direkter Aufruf ohne Proxy). */
+  geminiKey?: string;
   usage: UsageEntry[];
 }
 export type AITask = 'explain' | 'quiz' | 'grade' | 'cards';

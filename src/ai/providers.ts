@@ -106,6 +106,38 @@ function proxied(baseUrl: string, p: { id: string; label: string }): AIProvider 
   };
 }
 
+
+/** Gemini direkt aus dem Browser (Schlüssel nur lokal gespeichert, kostenloser Tarif möglich). */
+function geminiDirect(key: string): AIProvider {
+  const base = 'https://generativelanguage.googleapis.com/v1beta';
+  const headers = { 'content-type': 'application/json', 'x-goog-api-key': key };
+  return {
+    id: 'gemini', label: 'Google Gemini (direkt, Schlüssel in der App)', kind: 'proxy', free: true,
+    isAvailable: async () => !!key,
+    async listModels() {
+      const r = await fetch(`${base}/models?pageSize=100`, { headers });
+      if (!r.ok) throw new Error(`Gemini: HTTP ${r.status}`);
+      const j = await r.json();
+      return (j.models ?? []).filter((m: { supportedGenerationMethods?: string[]; name: string }) => m.supportedGenerationMethods?.includes('generateContent') && /gemini/.test(m.name))
+        .map((m: { name: string }) => m.name.replace('models/', ''));
+    },
+    async chat(req) {
+      let model = req.model;
+      if (!model) { const ms = await this.listModels(); model = ms.find((m) => /flash/.test(m) && !/(lite|preview|exp|thinking|image|tts)/.test(m)) ?? ms.find((m) => /flash/.test(m)) ?? ms[0]; }
+      if (!model) throw new Error('Kein Gemini-Modell verfügbar.');
+      const sys = req.messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
+      const contents = req.messages.filter((m) => m.role !== 'system').map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
+      const r = await fetch(`${base}/models/${model}:generateContent`, { method: 'POST', headers,
+        body: JSON.stringify({ ...(sys ? { systemInstruction: { parts: [{ text: sys }] } } : {}), contents, generationConfig: { temperature: req.temperature ?? 0.6 } }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error?.message ?? `Gemini: HTTP ${r.status}`);
+      const text = (j.candidates?.[0]?.content?.parts ?? []).map((x: { text?: string }) => x.text ?? '').join('');
+      if (!text) throw new Error('Gemini hat keine Antwort geliefert (evtl. Inhaltsfilter).');
+      return { text, provider: 'gemini', model, inTok: j.usageMetadata?.promptTokenCount, outTok: j.usageMetadata?.candidatesTokenCount };
+    },
+  };
+}
+
 export const PROXY_PROVIDERS = [
   { id: 'anthropic', label: 'Anthropic Claude' },
   { id: 'openai', label: 'OpenAI ChatGPT' },
@@ -114,7 +146,7 @@ export const PROXY_PROVIDERS = [
 ];
 
 export function allProviders(cfg: AIConfig): AIProvider[] {
-  return [external, ollama(cfg.ollamaUrl), ...PROXY_PROVIDERS.map((p) => proxied(cfg.proxyUrl, p))];
+  return [external, ollama(cfg.ollamaUrl), ...PROXY_PROVIDERS.map((p) => (p.id === 'gemini' && cfg.geminiKey ? geminiDirect(cfg.geminiKey) : proxied(cfg.proxyUrl, p)))];
 }
 
 /**

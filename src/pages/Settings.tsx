@@ -59,7 +59,7 @@ function AISettings() {
       if (ok) p.listModels().then((m) => setModels((x) => ({ ...x, [p.id]: m }))).catch(() => {});
     }
   };
-  useEffect(() => { if (cfg) check(); }, [cfg?.proxyUrl, cfg?.ollamaUrl]);
+  useEffect(() => { if (cfg) check(); }, [cfg?.proxyUrl, cfg?.ollamaUrl, cfg?.geminiKey]);
   if (!cfg) return null;
   const provs = allProviders(cfg);
   const usage = cfg.usage;
@@ -93,7 +93,10 @@ function AISettings() {
           <div><label className="label">Proxy-Adresse</label><input className="input" defaultValue={cfg.proxyUrl} onBlur={(e) => set({ proxyUrl: e.target.value.replace(/\/$/, '') })} /></div>
           <div><label className="label">Ollama-Adresse</label><input className="input" defaultValue={cfg.ollamaUrl} onBlur={(e) => set({ ollamaUrl: e.target.value.replace(/\/$/, '') })} /></div>
         </div>
-        <p className="muted text-xs">🔐 API-Schlüssel werden nie hier eingegeben. Sie gehören in <code>server/.env</code> des lokalen Proxys (<code>npm run proxy</code>). Anbieter erscheinen grün, sobald der Proxy sie meldet.</p>
+        <div><label className="label">Gemini-API-Schlüssel (kostenlos über aistudio.google.com)</label>
+          <input className="input" type="password" autoComplete="off" placeholder="AIza…" defaultValue={cfg.geminiKey ?? ''} onBlur={(e) => set({ geminiKey: e.target.value.trim() || undefined })} />
+          <p className="muted mt-1 text-xs">Wird nur auf diesem Gerät gespeichert und direkt an Google gesendet. Kostenloser Tarif: Google darf Eingaben zur Produktverbesserung nutzen – keine privaten Dokumente senden. Nach dem Einfügen „↻ Prüfen", dann Gemini „als Standard" wählen und oben den Modus „Automatisch" einstellen.</p></div>
+        <p className="muted text-xs">🔐 Schlüssel für Claude/OpenAI gehören weiterhin in <code>server/.env</code> des lokalen Proxys (<code>npm run proxy</code>).</p>
       </section>
 
       <section className="card space-y-2">
