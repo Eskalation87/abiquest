@@ -15,6 +15,7 @@ export default function Settings() {
   return (
     <div className="space-y-4">
       <h1 className="h1">Einstellungen</h1>
+      <p className="muted -mt-2 text-xs">Version {__BUILD__}</p>
       <div className="flex gap-2">{(['profil', 'ki', 'backup'] as const).map((t) => <button key={t} onClick={() => setTab(t)} className={`btn ${tab === t ? 'bg-violet-600 text-white' : 'btn-ghost'}`}>{t === 'profil' ? '👤 Profil' : t === 'ki' ? '🤖 KI-Anbieter' : '💾 Backup'}</button>)}</div>
       {tab === 'profil' ? <ProfileSettings /> : tab === 'ki' ? <AISettings /> : <BackupSettings />}
     </div>
