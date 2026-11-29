@@ -5,7 +5,7 @@ import type { Card } from '../db/types';
 import { addCards, finishSession, gradeCard } from '../domain/actions';
 import { parseCardLines } from '../domain/srs';
 import { cardsFromTextPrompt, cardsPrompt } from '../ai/prompts';
-import { formatSources, materialsFor, retrieve, sourceSummary, studySections } from '../domain/retrieval';
+import { formatSources, materialsFor, retrieve, sourceSummary, studySections, textQuality } from '../domain/retrieval';
 import { Bar, Empty, Md } from '../ui/kit';
 import { useAI } from '../ui/useAI';
 import { useAIStatus } from '../ui/useAIStatus';
@@ -185,12 +185,24 @@ function NewCards({ subjectId, topicId, materialId, onDone }: { subjectId?: stri
 
   const [error, setError] = useState('');
   /** KI-Aufruf für Karten mit verständlicher Fehlermeldung statt stillem Abbruch. */
-  const askCards = async (prompt: string) => {
-    setError('');
+  const [empty, setEmpty] = useState(false);
+  const [showText, setShowText] = useState(false);
+  const askCards = async (prompt: string, retryPrompt?: string) => {
+    setError(''); setEmpty(false);
     try {
       const r = await run([{ role: 'user', content: prompt }], 'cards', { json: { schema: CARD_SCHEMA } });
       if (!r) return null; // Übergabe abgebrochen
-      const items = parseCardLines(r.text);
+      let items = parseCardLines(r.text);
+      // Leere Liste: Die KI hielt den Abschnitt für inhaltsleer. Bei lesbarem, längerem Text einmal nachdrücklich erneut fragen.
+      if (!items.length && /^\s*\[\s*\]\s*$/.test(r.text) && retryPrompt) {
+        const r2 = await run([{ role: 'user', content: retryPrompt }], 'cards', { json: { schema: CARD_SCHEMA } });
+        if (!r2) return null;
+        items = parseCardLines(r2.text);
+      }
+      if (!items.length && /^\s*\[\s*\]\s*$/.test(r.text)) {
+        setEmpty(true);
+        return null;
+      }
       if (!items.length) {
         setBulk(r.text);
         setError('Die KI hat geantwortet, aber nicht im erwarteten Kartenformat. Die Rohantwort steht unten unter „Viele auf einmal einfügen" – dort kannst du sie prüfen, anpassen und übernehmen. Oder versuch es erneut bzw. mit weniger Karten.');
@@ -207,7 +219,12 @@ function NewCards({ subjectId, topicId, materialId, onDone }: { subjectId?: stri
     const s = subjects?.find((x) => x.id === sid); const part = sections[sec];
     if (!doc || !part) return;
     const label = `${doc.name}${part.pages ? `, S. ${part.pages}` : ''}`;
-    const items = await askCards(cardsFromTextPrompt(s?.name ?? '', label, part.text, count));
+    const q = textQuality(part.text);
+    const prompt = cardsFromTextPrompt(s?.name ?? '', label, part.text, count);
+    const retry = q.readable && part.text.length > 1500
+      ? prompt + '\n\nHINWEIS: Dieser Abschnitt enthält fachliche Inhalte. Erstelle mindestens 3 Karten aus den fachlichen Stellen (Deckblatt/Inhaltsverzeichnis ignorieren).'
+      : undefined;
+    const items = await askCards(prompt, retry);
     if (!items) return;
     setDraft(items.map((i) => ({ front: i.front, back: i.back, materialId: doc.id, source: `${doc.name}${i.page ? `, S. ${i.page}` : part.pages ? `, S. ${part.pages}` : ''}` })));
     setDraftSection({ mid: doc.id, sec });
@@ -264,11 +281,16 @@ function NewCards({ subjectId, topicId, materialId, onDone }: { subjectId?: stri
             {sections.length > 0 && (
               <div>
                 <label className="label">Abschnitt</label>
-                <select className="input" value={sec} onChange={(e) => setSec(+e.target.value)}>
+                <select className="input" value={sec} onChange={(e) => { setSec(+e.target.value); setEmpty(false); setError(''); }}>
                   {sections.map((p) => <option key={p.index} value={p.index}>{doneSet.has(p.index) ? '✓ ' : ''}Abschnitt {p.index + 1}{p.pages ? ` · S. ${p.pages}` : ''} – {p.preview}</option>)}
                 </select>
                 <div className="mt-2"><Bar value={sections.length ? doneSet.size / sections.length : 0} color="bg-emerald-500" /></div>
                 <p className="muted mt-1 text-xs">{doneSet.size} von {sections.length} Abschnitten in Karten umgewandelt. Arbeite das Heft Abschnitt für Abschnitt durch.</p>
+                {sections[sec] && !textQuality(sections[sec].text).readable && (
+                  <p className="mt-2 rounded-xl bg-red-500/10 p-2 text-xs text-red-600 dark:text-red-400">⚠️ Der Text dieses Abschnitts sieht unlesbar aus (z. B. Zeichensalat aus dem PDF). Dann kann die KI daraus nichts machen. Lösung: Unter 📎 Materialien beim Dokument die Texterkennung (OCR) starten.</p>
+                )}
+                <button className="mt-1 text-xs text-violet-500" onClick={() => setShowText(!showText)}>{showText ? 'Text ausblenden' : 'Text dieses Abschnitts ansehen'}</button>
+                {showText && sections[sec] && <pre className="mt-1 max-h-60 overflow-y-auto whitespace-pre-wrap rounded-xl bg-slate-100 p-2 text-[11px] dark:bg-white/5">{sections[sec].text}</pre>}
               </div>
             )}
             <div className="flex flex-wrap items-center gap-2">
@@ -279,6 +301,22 @@ function NewCards({ subjectId, topicId, materialId, onDone }: { subjectId?: stri
         )}
         {busy && <p className="muted animate-pulse text-xs">KI erstellt Karten … {aiStatus && `(${aiStatus})`} – das kann bei langen Abschnitten bis zu einer Minute dauern.</p>}
         {error && <p className="rounded-xl bg-red-500/10 p-2 text-xs text-red-600 dark:text-red-400">{error}</p>}
+        {empty && (
+          <div className="space-y-2 rounded-xl bg-amber-500/10 p-2 text-xs text-amber-700 dark:text-amber-300">
+            <p>In diesem Abschnitt hat die KI keine Lerninhalte gefunden – meist sind das Deckblatt, Impressum oder Inhaltsverzeichnis. Prüfe kurz den Text und mach mit dem nächsten Abschnitt weiter.</p>
+            <div className="flex flex-wrap gap-2">
+              <button className="btn-primary !px-3 !py-1.5 text-xs" onClick={async () => {
+                if (!doc) return;
+                const done = [...new Set([...(doc.cardSections ?? []), sec])].sort((a, b) => a - b);
+                await db.materials.update(doc.id, { cardSections: done });
+                const next = sections.findIndex((_, i) => !done.includes(i));
+                if (next >= 0) setSec(next);
+                setEmpty(false);
+              }}>Als erledigt markieren & weiter</button>
+              <button className="btn-ghost !px-3 !py-1.5 text-xs" onClick={() => setShowText(true)}>Text ansehen</button>
+            </div>
+          </div>
+        )}
         <button className="text-xs text-violet-500 disabled:opacity-50" disabled={busy} onClick={genFromTopic}>
           {docs.length ? `… oder Karten zum ${tid ? 'gewählten Thema' : 'Fach'} aus allen passenden Stellen der Unterlagen` : '… oder ohne Unterlagen aus Allgemeinwissen erzeugen'}
         </button>

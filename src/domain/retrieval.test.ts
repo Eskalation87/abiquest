@@ -32,3 +32,13 @@ describe('Unterlagen-Suche', () => {
     expect(s.every((x) => x.text.length <= 9000)).toBe(true);
   });
 });
+
+describe('Textqualität', async () => {
+  const { textQuality } = await import('./retrieval');
+  it('erkennt normalen deutschen Text als lesbar', () => {
+    expect(textQuality('Die Ökologie untersucht die Beziehungen der Lebewesen untereinander und mit ihrer Umwelt. Das Ökosystem besteht aus Biotop und Biozönose.').readable).toBe(true);
+  });
+  it('erkennt Zeichensalat', () => {
+    expect(textQuality('ÿþ#~^°§$€¥¤¶•ª±×÷¿¡ ÿþ#~^°§$€¥¤¶•ª±×÷¿¡ ÿþ#~^°§$€¥¤¶•ª±×÷¿¡').readable).toBe(false);
+  });
+});

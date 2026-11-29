@@ -73,7 +73,9 @@ export const QUICK_PROMPTS = [
 export function cardsFromTextPrompt(subject: string, source: string, text: string, n = 12) {
   return `Erstelle bis zu ${n} Karteikarten für das Fach „${subject}“ AUSSCHLIESSLICH aus dem folgenden Abschnitt meiner Unterlagen (${source}).\n` +
     'Regeln:\n' +
-    '- Nur Inhalte, die im Text stehen. Nichts ergänzen, nichts erfinden. Ist der Text unergiebig (z. B. Inhaltsverzeichnis), erstelle entsprechend weniger Karten.\n' +
+    '- Nur Inhalte, die im Text stehen. Nichts ergänzen, nichts erfinden.\n' +
+    '- Überspringe Deckblatt, Impressum, Inhaltsverzeichnis, Lernziel-Listen ohne Inhalt und Hinweise zur Heftbenutzung – aber nutze jeden fachlichen Inhalt, auch kurze Einleitungen, Definitionen oder Beispiele.\n' +
+    '- Gib nur dann ein leeres Array [] zurück, wenn der Abschnitt wirklich keinerlei fachlichen Inhalt enthält.\n' +
     '- Wähle das Prüfungsrelevante: Definitionen, Merkmale, Unterschiede, Ursachen/Folgen, Formeln und Rechenschritte, Abläufe, wichtige Zahlen.\n' +
     '- Eine Karte = ein Lerninhalt. Frage eindeutig und ohne Kontext verständlich, Antwort knapp, Fachbegriffe genau wie im Text.\n' +
     '- Gib zu jeder Karte die Seite an, falls im Text eine Seitenmarke („--- Seite N ---“ oder [Quelle: …, S. N]) steht.\n' +

@@ -160,6 +160,20 @@ export function studySections(m: Material, size = 9000) {
   return chunkText(m.text ?? '', size).map((c, i) => ({ index: i, pages: c.pages, text: c.text, preview: c.text.replace(/\s+/g, ' ').slice(0, 80) }));
 }
 
+/**
+ * Grobe Prüfung, ob ein Text lesbar ist (z. B. kaputte PDF-Schriftkodierung erzeugt Zeichensalat).
+ * Liefert den Anteil normaler Zeichen und ob typische deutsche/englische Funktionswörter vorkommen.
+ */
+export function textQuality(text: string) {
+  const t = text.replace(/\s+/g, ' ').trim();
+  if (!t) return { readable: false, ratio: 0 };
+  const normal = (t.match(/[A-Za-zÄÖÜäöüß0-9 .,;:!?()\-–„“"'%/]/g) ?? []).length;
+  const ratio = normal / t.length;
+  const words = t.toLowerCase().split(/[^a-zäöüß]+/).filter(Boolean);
+  const common = words.filter((w) => ['der', 'die', 'das', 'und', 'ist', 'in', 'von', 'mit', 'the', 'and', 'of', 'el', 'la', 'de', 'y'].includes(w)).length;
+  return { readable: ratio > 0.85 && (words.length < 30 || common / words.length > 0.03), ratio };
+}
+
 /** Materialien eines Fachs (inkl. noch keinem Fach zugeordneter). */
 export function materialsFor(materials: Material[], subjectId?: string) {
   return materials.filter((m) => m.text?.trim() && (!subjectId || !m.subjectId || m.subjectId === subjectId));
