@@ -8,6 +8,8 @@ import { cardsFromTextPrompt, cardsPrompt } from '../ai/prompts';
 import { formatSources, materialsFor, retrieve, sourceSummary, studySections } from '../domain/retrieval';
 import { Bar, Empty, Md } from '../ui/kit';
 import { useAI } from '../ui/useAI';
+import { useAIStatus } from '../ui/useAIStatus';
+import { CARD_SCHEMA } from '../ai/providers';
 import { useApp } from '../ui/state';
 
 export default function Cards() {
@@ -155,6 +157,7 @@ function NewCards({ subjectId, topicId, materialId, onDone }: { subjectId?: stri
   const [draft, setDraft] = useState<{ front: string; back: string; source?: string; materialId?: string }[]>([]);
   const [draftSection, setDraftSection] = useState<{ mid: string; sec: number } | null>(null);
   const { run, busy, ui } = useAI();
+  const aiStatus = useAIStatus();
   const parsed = useMemo(() => parseCardLines(bulk), [bulk]);
   useEffect(() => { if (!sid && subjects?.[0]) setSid(subjects[0].id); }, [subjects, sid]);
 
@@ -180,14 +183,32 @@ function NewCards({ subjectId, topicId, materialId, onDone }: { subjectId?: stri
     toast(`${n} Karte(n) gespeichert`);
   };
 
+  const [error, setError] = useState('');
+  /** KI-Aufruf für Karten mit verständlicher Fehlermeldung statt stillem Abbruch. */
+  const askCards = async (prompt: string) => {
+    setError('');
+    try {
+      const r = await run([{ role: 'user', content: prompt }], 'cards', { json: { schema: CARD_SCHEMA } });
+      if (!r) return null; // Übergabe abgebrochen
+      const items = parseCardLines(r.text);
+      if (!items.length) {
+        setBulk(r.text);
+        setError('Die KI hat geantwortet, aber nicht im erwarteten Kartenformat. Die Rohantwort steht unten unter „Viele auf einmal einfügen" – dort kannst du sie prüfen, anpassen und übernehmen. Oder versuch es erneut bzw. mit weniger Karten.');
+        return null;
+      }
+      return items;
+    } catch (e) {
+      setError(`Karten konnten nicht erzeugt werden: ${(e as Error).message}`);
+      return null;
+    }
+  };
+
   const genFromSection = async () => {
     const s = subjects?.find((x) => x.id === sid); const part = sections[sec];
     if (!doc || !part) return;
     const label = `${doc.name}${part.pages ? `, S. ${part.pages}` : ''}`;
-    const r = await run([{ role: 'user', content: cardsFromTextPrompt(s?.name ?? '', label, part.text, count) }], 'cards');
-    if (!r) return;
-    const items = parseCardLines(r.text);
-    if (!items.length) { toast('Die KI-Antwort enthielt keine lesbaren Karten. Bitte erneut versuchen.'); return; }
+    const items = await askCards(cardsFromTextPrompt(s?.name ?? '', label, part.text, count));
+    if (!items) return;
     setDraft(items.map((i) => ({ front: i.front, back: i.back, materialId: doc.id, source: `${doc.name}${i.page ? `, S. ${i.page}` : part.pages ? `, S. ${part.pages}` : ''}` })));
     setDraftSection({ mid: doc.id, sec });
   };
@@ -197,16 +218,15 @@ function NewCards({ subjectId, topicId, materialId, onDone }: { subjectId?: stri
     const topic = t?.name ?? s?.name ?? '';
     if (docs.length) {
       const found = retrieve(docs, `${topic} ${s?.name ?? ''}`, 14000);
-      const r = await run([{ role: 'user', content: cardsFromTextPrompt(s?.name ?? '', `Auszüge zum Thema „${topic}“`, formatSources(found.chunks), count) }], 'cards');
-      if (!r) return;
-      const items = parseCardLines(r.text);
+      const items = await askCards(cardsFromTextPrompt(s?.name ?? '', `Auszüge zum Thema „${topic}“`, formatSources(found.chunks), count));
+      if (!items) return;
       const names = sourceSummary(found.chunks);
       setDraft(items.map((i) => ({ front: i.front, back: i.back, source: names.length === 1 ? names[0] : `Unterlagen zum Thema ${topic}` })));
       setDraftSection(null);
     } else {
-      const r = await run([{ role: 'user', content: cardsPrompt(s?.name ?? '', topic, count) }], 'cards');
-      if (!r) return;
-      setDraft(parseCardLines(r.text).map((i) => ({ front: i.front, back: i.back, source: 'Allgemeinwissen (keine Unterlagen)' })));
+      const items = await askCards(cardsPrompt(s?.name ?? '', topic, count));
+      if (!items) return;
+      setDraft(items.map((i) => ({ front: i.front, back: i.back, source: 'Allgemeinwissen (keine Unterlagen)' })));
       setDraftSection(null);
     }
   };
@@ -257,6 +277,8 @@ function NewCards({ subjectId, topicId, materialId, onDone }: { subjectId?: stri
             </div>
           </>
         )}
+        {busy && <p className="muted animate-pulse text-xs">KI erstellt Karten … {aiStatus && `(${aiStatus})`} – das kann bei langen Abschnitten bis zu einer Minute dauern.</p>}
+        {error && <p className="rounded-xl bg-red-500/10 p-2 text-xs text-red-600 dark:text-red-400">{error}</p>}
         <button className="text-xs text-violet-500 disabled:opacity-50" disabled={busy} onClick={genFromTopic}>
           {docs.length ? `… oder Karten zum ${tid ? 'gewählten Thema' : 'Fach'} aus allen passenden Stellen der Unterlagen` : '… oder ohne Unterlagen aus Allgemeinwissen erzeugen'}
         </button>

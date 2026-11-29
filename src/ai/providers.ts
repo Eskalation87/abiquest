@@ -2,7 +2,20 @@ import { db } from '../db/db';
 import type { AIConfig, AITask, UsageEntry } from '../db/types';
 
 export interface ChatMsg { role: 'system' | 'user' | 'assistant'; content: string }
-export interface ChatRequest { messages: ChatMsg[]; model?: string; task?: AITask; temperature?: number }
+export interface ChatRequest {
+  messages: ChatMsg[]; model?: string; task?: AITask; temperature?: number;
+  /** Strukturierte JSON-Antwort erzwingen (Gemini: responseSchema) */
+  json?: { schema: Record<string, unknown> };
+  timeoutMs?: number;
+}
+
+/** Zeitlimit je Aufgabe: Erklärungen sollen schnell kommen, Karten/Aufgaben/Korrekturen brauchen länger. */
+export const TASK_TIMEOUT: Record<AITask, number> = { explain: 45000, cards: 120000, quiz: 120000, grade: 120000 };
+
+export const CARD_SCHEMA = {
+  type: 'ARRAY',
+  items: { type: 'OBJECT', properties: { front: { type: 'STRING' }, back: { type: 'STRING' }, seite: { type: 'STRING' } }, required: ['front', 'back'] },
+};
 export interface ChatResponse { text: string; provider: string; model: string; inTok?: number; outTok?: number }
 
 /** Wird geworfen, wenn keine API verfügbar ist → UI zeigt den Übergabe-Workflow. */
@@ -184,10 +197,15 @@ export function thinkingConfig(model: string): Record<string, unknown> | undefin
 }
 
 interface GeminiPayload { systemInstruction?: unknown; contents: unknown; generationConfig: Record<string, unknown> }
+/** Modelle, die das JSON-Schema ablehnen. */
+const noSchema = new Set<string>();
 
 async function geminiOnce(key: string, model: string, payload: GeminiPayload, timeoutMs: number, signal?: AbortSignal): Promise<ChatResponse> {
   const tc = thinkingConfig(model);
-  const body = JSON.stringify(tc ? { ...payload, generationConfig: { ...payload.generationConfig, thinkingConfig: tc } } : payload);
+  const gc: Record<string, unknown> = { ...payload.generationConfig };
+  if (tc) gc.thinkingConfig = tc;
+  if (noSchema.has(model)) { delete gc.responseMimeType; delete gc.responseSchema; }
+  const body = JSON.stringify({ ...payload, generationConfig: gc });
   let j;
   try {
     j = await geminiFetch(key, `models/${model}:generateContent`, { method: 'POST', body }, timeoutMs, signal);
@@ -195,6 +213,11 @@ async function geminiOnce(key: string, model: string, payload: GeminiPayload, ti
     // Modell kennt die Denk-Einstellung nicht → einmal ohne wiederholen
     if (tc && /thinking/i.test((e as Error).message)) {
       noThinkingCfg.add(model);
+      return geminiOnce(key, model, payload, timeoutMs, signal);
+    }
+    // Modell lehnt das JSON-Schema ab → ohne Schema wiederholen (Antwort wird dann tolerant gelesen)
+    if (gc.responseSchema && /(response_?schema|response_?mime|json)/i.test((e as Error).message)) {
+      noSchema.add(model);
       return geminiOnce(key, model, payload, timeoutMs, signal);
     }
     throw e;
@@ -210,10 +233,11 @@ async function geminiOnce(key: string, model: string, payload: GeminiPayload, ti
  * 2. Sonst mehrere Modelle gleichzeitig fragen und die erste Antwort nehmen; das Modell wird gemerkt.
  * Dauerhaft nicht verfügbare Modelle (404, Kontingent 0) werden für diesen Schlüssel übersprungen.
  */
-export async function geminiChat(key: string, req: ChatRequest, timeoutMs = 45000): Promise<ChatResponse> {
+export async function geminiChat(key: string, req: ChatRequest, timeoutMsIn?: number): Promise<ChatResponse> {
+  const timeoutMs = timeoutMsIn ?? req.timeoutMs ?? (req.task ? TASK_TIMEOUT[req.task] : 45000);
   const sys = req.messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
   const contents = req.messages.filter((m) => m.role !== 'system').map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
-  const body: GeminiPayload = { ...(sys ? { systemInstruction: { parts: [{ text: sys }] } } : {}), contents, generationConfig: { temperature: req.temperature ?? 0.6 } };
+  const body: GeminiPayload = { ...(sys ? { systemInstruction: { parts: [{ text: sys }] } } : {}), contents, generationConfig: { temperature: req.temperature ?? 0.6, ...(req.json ? { responseMimeType: 'application/json', responseSchema: req.json.schema } : {}) } };
   const cfg = await getAIConfig();
   const sameKey = cfg.geminiKey === key;
   const blocked = new Set(sameKey ? cfg.geminiBlocked ?? [] : []);

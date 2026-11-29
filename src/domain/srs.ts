@@ -34,8 +34,12 @@ export const isDue = (c: Card, now = Date.now()) => c.due <= now;
 
 /** Parst "Frage | Antwort" oder "Frage;Antwort" bzw. "Frage<TAB>Antwort" – eine Karte pro Zeile. Auch JSON-Arrays. */
 export function parseCardLines(text: string): { front: string; back: string; page?: string }[] {
-  const t = text.trim();
+  const t = text.trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '');
   const json = t.match(/\[[\s\S]*\]/);
+  // Fallback: einzelne {…}-Objekte lesen, falls das Array als Ganzes kaputt ist (z. B. abgeschnitten)
+  const objects = () => (t.match(/\{[^{}]*\}/g) ?? []).flatMap((o) => { try { return [JSON.parse(o)]; } catch { return []; } })
+    .map((x) => ({ front: String(x.front ?? x.frage ?? x.q ?? '').trim(), back: String(x.back ?? x.antwort ?? x.a ?? '').trim(), page: x.seite != null && String(x.seite).trim() ? String(x.seite).trim() : undefined }))
+    .filter((x) => x.front && x.back);
   if (json) {
     try {
       const arr = JSON.parse(json[0]);
@@ -45,8 +49,10 @@ export function parseCardLines(text: string): { front: string; back: string; pag
           .filter((x) => x.front && x.back);
         if (out.length) return out;
       }
-    } catch { /* weiter mit Zeilen */ }
+    } catch { /* weiter mit Einzelobjekten */ }
   }
+  const objs = objects();
+  if (objs.length) return objs;
   return t
     .split(/\r?\n/)
     .map((l) => l.replace(/^\s*[-*\d.)]+\s*/, ''))

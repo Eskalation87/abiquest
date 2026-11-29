@@ -106,3 +106,21 @@ describe('Gemini Denk-Einstellung', () => {
     expect((bodies[1].generationConfig as { thinkingConfig?: unknown }).thinkingConfig).toBeUndefined();
   });
 });
+
+describe('Gemini JSON-Schema', () => {
+  it('sendet bei Karten ein Schema und ein langes Zeitlimit; lehnt das Modell ab, wird ohne wiederholt', async () => {
+    const { saveAIConfig, CARD_SCHEMA } = await import('./providers');
+    await saveAIConfig({ geminiKey: 'K12', geminiModel: 'gemini-2.0-flash', geminiBlocked: [] });
+    const bodies: Record<string, { responseSchema?: unknown }>[] = [];
+    vi.stubGlobal('fetch', vi.fn((_u: string, init?: RequestInit) => {
+      const b = JSON.parse(init!.body as string); bodies.push(b);
+      return b.generationConfig.responseSchema
+        ? json({ error: { message: 'Invalid JSON payload: response_schema not supported' } }, 400)
+        : json({ candidates: [{ content: { parts: [{ text: '[{"front":"F","back":"A"}]' }] } }] });
+    }));
+    const r = await geminiChat('K12', { messages: [{ role: 'user', content: 'x' }], task: 'cards', json: { schema: CARD_SCHEMA } });
+    expect(r.text).toContain('front');
+    expect(bodies[0].generationConfig.responseSchema).toBeTruthy();
+    expect(bodies[1].generationConfig.responseSchema).toBeUndefined();
+  });
+});
