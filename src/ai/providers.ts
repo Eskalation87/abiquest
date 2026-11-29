@@ -111,14 +111,24 @@ function proxied(baseUrl: string, p: { id: string; label: string }): AIProvider 
 const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 export function cleanKey(k: string) { return k.replace(/\s+/g, '').replace(/^["']|["']$/g, ''); }
 
-async function geminiFetch(key: string, path: string, init?: RequestInit) {
+/** Live-Status der laufenden KI-Anfrage (für die Anzeige „Tutor denkt nach …"). */
+const statusListeners = new Set<(t: string) => void>();
+export function onAIStatus(fn: (t: string) => void) { statusListeners.add(fn); return () => { statusListeners.delete(fn); }; }
+export function setAIStatus(t: string) { statusListeners.forEach((fn) => fn(t)); }
+
+async function geminiFetch(key: string, path: string, init?: RequestInit, timeoutMs = 20000) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   let r: Response;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let j: any;
   try {
-    r = await fetch(`${GEMINI_BASE}/${path}`, { ...init, headers: { 'content-type': 'application/json', 'x-goog-api-key': key } });
+    r = await fetch(`${GEMINI_BASE}/${path}`, { ...init, signal: ctrl.signal, headers: { 'content-type': 'application/json', 'x-goog-api-key': key } });
+    j = await r.json().catch(() => ({}));
   } catch (e) {
-    throw new Error(`Gemini nicht erreichbar (Internet/Netzwerk?): ${(e as Error).message}`);
-  }
-  const j = await r.json().catch(() => ({}));
+    if (ctrl.signal.aborted) throw new Error(`Zeitüberschreitung – keine Antwort nach ${Math.round(timeoutMs / 1000)} s`);
+    throw new Error(`nicht erreichbar (Internet/Netzwerk?): ${(e as Error).message}`);
+  } finally { clearTimeout(timer); }
   if (!r.ok) {
     const msg: string = j.error?.message ?? `HTTP ${r.status}`;
     if (/API key not valid|API_KEY_INVALID/i.test(msg)) throw Object.assign(new Error('Gemini: Schlüssel ungültig – bitte neu aus aistudio.google.com kopieren.'), { fatal: true });
@@ -144,7 +154,8 @@ export function rankGeminiModels(names: string[]): string[] {
 let modelCache: { key: string; models: string[] } | null = null;
 async function geminiModels(key: string): Promise<string[]> {
   if (modelCache?.key === key) return modelCache.models;
-  const j = await geminiFetch(key, 'models?pageSize=200');
+  setAIStatus('Lade Modellliste von Google …');
+  const j = await geminiFetch(key, 'models?pageSize=200', undefined, 15000);
   const names: string[] = (j.models ?? [])
     .filter((m: { supportedGenerationMethods?: string[] }) => m.supportedGenerationMethods?.includes('generateContent'))
     .map((m: { name: string }) => m.name.replace('models/', ''));
@@ -154,7 +165,7 @@ async function geminiModels(key: string): Promise<string[]> {
   return models;
 }
 
-export async function geminiChat(key: string, req: ChatRequest): Promise<ChatResponse> {
+export async function geminiChat(key: string, req: ChatRequest, timeoutMs = 45000): Promise<ChatResponse> {
   const sys = req.messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
   const contents = req.messages.filter((m) => m.role !== 'system').map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
   const body = JSON.stringify({ ...(sys ? { systemInstruction: { parts: [{ text: sys }] } } : {}), contents, generationConfig: { temperature: req.temperature ?? 0.6 } });
@@ -166,7 +177,8 @@ export async function geminiChat(key: string, req: ChatRequest): Promise<ChatRes
   const errors: string[] = [];
   for (const model of candidates) {
     try {
-      const j = await geminiFetch(key, `models/${model}:generateContent`, { method: 'POST', body });
+      setAIStatus(`Frage ${model} …`);
+      const j = await geminiFetch(key, `models/${model}:generateContent`, { method: 'POST', body }, timeoutMs);
       const text = (j.candidates?.[0]?.content?.parts ?? []).map((x: { text?: string }) => x.text ?? '').join('');
       if (!text) throw new Error(`keine Antwort (${j.candidates?.[0]?.finishReason ?? j.promptFeedback?.blockReason ?? 'leer'})`);
       return { text, provider: 'gemini', model, inTok: j.usageMetadata?.promptTokenCount, outTok: j.usageMetadata?.candidatesTokenCount };
@@ -175,6 +187,7 @@ export async function geminiChat(key: string, req: ChatRequest): Promise<ChatRes
       errors.push(`${model}: ${(e as Error).message}`);
     }
   }
+  setAIStatus('');
   throw new Error(errors.join(' | '));
 }
 

@@ -9,6 +9,7 @@ import { buildReport } from '../domain/report';
 import { BUNDESLAENDER } from '../domain/curriculum';
 import { copy } from '../ui/kit';
 import { useApp } from '../ui/state';
+import { useAIStatus } from '../ui/useAIStatus';
 
 export default function Settings() {
   const [tab, setTab] = useState<'profil' | 'ki' | 'backup'>('profil');
@@ -124,6 +125,7 @@ function AISettings() {
 function GeminiKey({ cfg, onSaved }: { cfg: AIConfig; onSaved: () => void }) {
   const [val, setVal] = useState(cfg.geminiKey ?? '');
   const [state, setState] = useState<{ kind: 'idle' | 'busy' | 'ok' | 'err'; msg?: string }>({ kind: 'idle' });
+  const status = useAIStatus();
   const saveAndTest = async () => {
     const key = cleanKey(val);
     if (!key) { await saveAIConfig({ geminiKey: undefined }); setState({ kind: 'idle' }); onSaved(); return; }
@@ -132,7 +134,7 @@ function GeminiKey({ cfg, onSaved }: { cfg: AIConfig; onSaved: () => void }) {
     // Speichern und direkt so einstellen, dass Gemini genutzt wird.
     await saveAIConfig({ geminiKey: key, selectedProvider: 'gemini', selectedModel: '', mode: cfg.mode === 'manual' ? 'manual' : 'auto' });
     try {
-      const r = await geminiChat(key, { messages: [{ role: 'user', content: 'Antworte nur mit: OK' }], temperature: 0 });
+      const r = await geminiChat(key, { messages: [{ role: 'user', content: 'Antworte nur mit: OK' }], temperature: 0 }, 25000);
       setState({ kind: 'ok', msg: `Verbunden ✓ Modell ${r.model} antwortet („${r.text.trim().slice(0, 30)}"). Modus „Automatisch" ist aktiv.` });
     } catch (e) { setState({ kind: 'err', msg: (e as Error).message }); }
     onSaved();
@@ -144,6 +146,7 @@ function GeminiKey({ cfg, onSaved }: { cfg: AIConfig; onSaved: () => void }) {
         <input className="input min-w-0 flex-1 font-mono text-xs" type="text" autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} placeholder="AIza…" value={val} onChange={(e) => setVal(e.target.value)} />
         <button className="btn shrink-0 bg-violet-600 text-white" disabled={state.kind === 'busy'} onClick={saveAndTest}>{state.kind === 'busy' ? '⏳' : 'Speichern & testen'}</button>
       </div>
+      {state.kind === 'busy' && <p className="muted mt-1 animate-pulse text-xs">{status || 'Verbinde …'}</p>}
       {state.msg && <p className={`mt-1 text-xs ${state.kind === 'ok' ? 'text-emerald-500' : 'text-red-500'}`}>{state.msg}</p>}
       <p className="muted mt-1 text-xs">Wird nur auf diesem Gerät gespeichert und direkt an Google gesendet. Kostenloser Tarif: Google darf Eingaben zur Produktverbesserung nutzen – keine privaten Dokumente senden. Leeres Feld + Speichern entfernt den Schlüssel.</p>
     </div>

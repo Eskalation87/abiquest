@@ -6,6 +6,7 @@ import { checkAchievements } from '../domain/actions';
 import { QUICK_PROMPTS, tutorSystemPrompt } from '../ai/prompts';
 import { Md } from '../ui/kit';
 import { useAI } from '../ui/useAI';
+import { useAIStatus } from '../ui/useAIStatus';
 import { useApp } from '../ui/state';
 
 export default function Tutor() {
@@ -20,6 +21,7 @@ export default function Tutor() {
   const [input, setInput] = useState('');
   const [showList, setShowList] = useState(false);
   const { run, busy, ui } = useAI();
+  const aiStatus = useAIStatus();
   const endRef = useRef<HTMLDivElement>(null);
   const chat = chats?.find((c) => c.id === chatId);
 
@@ -90,7 +92,7 @@ export default function Tutor() {
             </div>
           </div>
         ))}
-        {busy && <div className="muted animate-pulse text-sm">Tutor denkt nach …</div>}
+        {busy && <div className="muted animate-pulse text-sm">Tutor denkt nach …{aiStatus && <span className="ml-1 text-xs">({aiStatus})</span>}</div>}
         <div ref={endRef} />
       </div>
       <div className="mt-2 flex gap-2 overflow-x-auto pb-1">

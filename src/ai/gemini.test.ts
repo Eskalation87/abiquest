@@ -49,3 +49,13 @@ describe('Gemini direkt', () => {
     expect(cleanKey(' "AIza abc\n" ')).toBe('AIzaabc');
   });
 });
+
+describe('Gemini Zeitlimit', () => {
+  it('bricht hängende Anfragen ab und meldet eine Zeitüberschreitung', async () => {
+    const f = vi.fn((url: string, init?: RequestInit) => url.includes('/models?')
+      ? json(LIST)
+      : new Promise<Response>((_, rej) => init?.signal?.addEventListener('abort', () => rej(new DOMException('aborted', 'AbortError')))));
+    vi.stubGlobal('fetch', f);
+    await expect(geminiChat('KEY3', { messages: [{ role: 'user', content: 'x' }] }, 50)).rejects.toThrow(/Zeitüberschreitung/);
+  });
+});
