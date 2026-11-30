@@ -17,3 +17,7 @@
 body { -webkit-tap-highlight-color: transparent; overscroll-behavior: none; }
 /* Volle Bildschirmhöhe; dvh berücksichtigt auf dem iPhone ein- und ausfahrende Leisten */
 .app-shell { height: 100vh; height: 100dvh; }
+
+/* Formeln: lange abgesetzte Rechnungen seitlich scrollbar statt abgeschnitten */
+.md .katex-display { overflow-x: auto; overflow-y: hidden; padding: 2px 0; margin: 0.5em 0; }
+.md .katex { font-size: 1.05em; }

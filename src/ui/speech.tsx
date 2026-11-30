@@ -4,6 +4,7 @@
  * - Vorlesen über speechSynthesis.
  */
 import { useEffect, useRef, useState } from 'react';
+import { extractMath, texToPlain } from './math';
 
 /** Sprache für Spracheingabe/-ausgabe anhand des Fachs. */
 export function langFor(subjectName?: string) {
@@ -15,7 +16,9 @@ export function langFor(subjectName?: string) {
 
 /** Markdown für das Vorlesen entfernen. */
 export function plainForSpeech(md: string) {
-  return md
+  // Formeln lesbar machen, bevor Markdown-Zeichen entfernt werden
+  const { text, parts } = extractMath(md);
+  return text.replace(/\u0000(\d+)\u0000/g, (_, i) => ` ${texToPlain(parts[+i].tex)} `)
     .replace(/```[\s\S]*?```/g, ' ')
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
     .replace(/[#*_`>|]/g, ' ')

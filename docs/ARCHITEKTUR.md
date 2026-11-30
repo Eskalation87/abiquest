@@ -183,3 +183,4 @@ Alle KI-Funktionen stützen sich auf die hochgeladenen Unterlagen (`src/domain/r
 
 - Nach jedem Update erscheint einmal pro Gerät ein kurzes Info-Fenster (`src/ui/UpdateInfo.tsx`), schließbar per ✕ oder „Alles klar“. Bei einer neuen Einrichtung erscheint es nicht.
 - **Regel für jedes Update:** neuen Eintrag oben in `src/changelog.ts` – nur große, spürbare Änderungen (max. 4 kurze Zeilen), alles andere über `minor: true` als „Sicherheits- und Performance-Updates“. Ein Unit-Test prüft Länge und Eindeutigkeit.
+- **Formeln** (`src/ui/math.ts`, KaTeX, nur bei Bedarf nachgeladen): $…$, $$…$$, \\(…\\), \\[…\\] in Tutor, Lernzettel, Quiz und Karten; beim Vorlesen in lesbaren Text umgewandelt. **Grundwissen:** Tutor erklärt Grundlagen vollständig auch ohne Unterlagen; Lernstoff je Thema entsteht ohne Heft aus Lehrbuchwissen (gekennzeichnet).

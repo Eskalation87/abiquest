@@ -6,12 +6,12 @@ import { useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/db';
 import type { Note, NoteKind, Subject, Topic } from '../db/types';
-import { lernzettelPrompt, quizPrompt, summaryPrompt, tasksPrompt } from '../ai/prompts';
+import { GENERAL_SOURCE, lernzettelPrompt, quizPrompt, summaryPrompt, tasksPrompt } from '../ai/prompts';
 import { QUIZ_SCHEMA, TASK_SCHEMA } from '../ai/providers';
 import { awardXp } from '../domain/actions';
 import { XP } from '../domain/xp';
 import { audience, NOTE_LABEL, parseQuiz, parseTasks, saveNote, sourceForTopic } from '../domain/study';
-import { Md, Modal } from './kit';
+import { MathText, Md, Modal } from './kit';
 import { useApp } from './state';
 import { useAI } from './useAI';
 import { useAIStatus } from './useAIStatus';
@@ -29,15 +29,16 @@ export function TopicStudy({ topic, subject }: { topic: Topic; subject: Subject 
 
   const create = async (kind: NoteKind) => {
     setError('');
-    if (!src) { setError('Für dieses Thema gibt es noch keine Unterlagen mit Text. Lade das passende Heft unter 📎 Materialien hoch.'); return; }
+    // Ohne Unterlagen: aus Lehrbuchwissen zum Thema (klar gekennzeichnet), damit z. B. die Vorbereitung vor Kursbeginn möglich ist
+    const use = src ?? { text: `${topic.name.replace(/^.*·\s*/, '')} (Fach/Handlungsbereich: ${subject.name})`, label: GENERAL_SOURCE, materialId: undefined, complete: false };
     setWorking(kind);
     try {
       const aud = audience(profile, subject);
-      const prompt = { lernzettel: lernzettelPrompt, zusammenfassung: summaryPrompt, quiz: quizPrompt, aufgaben: tasksPrompt }[kind](aud, src.label, src.text);
+      const prompt = { lernzettel: lernzettelPrompt, zusammenfassung: summaryPrompt, quiz: quizPrompt, aufgaben: tasksPrompt }[kind](aud, use.label, use.text);
       const json = kind === 'quiz' ? { schema: QUIZ_SCHEMA } : kind === 'aufgaben' ? { schema: TASK_SCHEMA } : undefined;
       const r = await run([{ role: 'user', content: prompt }], kind === 'quiz' || kind === 'aufgaben' ? 'quiz' : 'cards', json ? { json } : undefined);
       if (!r) return;
-      const base = { profileId: profile.id, subjectId: subject.id, topicId: topic.id, materialId: src.materialId, kind, source: src.label, title: `${NOTE_LABEL[kind].name}: ${topic.name.replace(/^.*·\s*/, '')}` };
+      const base = { profileId: profile.id, subjectId: subject.id, topicId: topic.id, materialId: use.materialId, kind, source: src ? src.label : 'Allgemeinwissen – noch keine Unterlagen', title: `${NOTE_LABEL[kind].name}: ${topic.name.replace(/^.*·\s*/, '')}` };
       let note: Note;
       if (kind === 'quiz') {
         const quiz = parseQuiz(r.text);
@@ -60,7 +61,7 @@ export function TopicStudy({ topic, subject }: { topic: Topic; subject: Subject 
   return (
     <div className="space-y-2 rounded-xl border border-slate-200 p-3 dark:border-white/10">
       {ui}
-      <p className="muted text-xs">{src ? `📎 Grundlage: ${src.label}` : '⚠️ Noch keine passenden Unterlagen – lade das Heft unter 📎 Materialien hoch.'}</p>
+      <p className="muted text-xs">{src ? `📎 Grundlage: ${src.label}` : 'ℹ️ Noch keine Unterlagen zu diesem Thema – Inhalte entstehen aus Lehrbuchwissen. Mit hochgeladenem Heft stützen sie sich auf deinen Prüfungsstoff.'}</p>
       <div className="grid grid-cols-2 gap-2">
         {(['lernzettel', 'zusammenfassung', 'quiz', 'aufgaben'] as NoteKind[]).map((k) => (
           <button key={k} className="btn-ghost !justify-start !py-2 text-xs" disabled={busy || !!working} onClick={() => create(k)}>
@@ -155,11 +156,11 @@ function QuizRunner({ note, topic }: { note: Note; topic: Topic }) {
   return (
     <div className="space-y-3">
       <div className="muted flex justify-between text-xs"><span>Frage {i + 1} / {qs.length}</span><span>{answers.filter(Boolean).length} richtig</span></div>
-      <div className="font-semibold">{q.frage}</div>
+      <div className="font-semibold"><MathText text={q.frage} /></div>
       <div className="space-y-2">
         {q.optionen.map((o, k) => {
           const state = picked == null ? '' : k === q.richtig ? 'border-emerald-500 bg-emerald-500/10' : k === picked ? 'border-red-500 bg-red-500/10' : 'opacity-60';
-          return <button key={k} className={`w-full rounded-xl border border-slate-200 p-3 text-left text-sm dark:border-white/10 ${state}`} onClick={() => choose(k)}>{String.fromCharCode(65 + k)}) {o}</button>;
+          return <button key={k} className={`w-full rounded-xl border border-slate-200 p-3 text-left text-sm dark:border-white/10 ${state}`} onClick={() => choose(k)}>{String.fromCharCode(65 + k)}) <MathText text={o} /></button>;
         })}
       </div>
       {picked != null && (

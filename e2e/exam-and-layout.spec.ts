@@ -84,3 +84,25 @@ test('Update-Fenster erscheint einmal nach einem Update und lässt sich mit ✕ 
   await expect(page.locator('nav.grid')).toBeVisible();
   await expect(page.getByRole('dialog', { name: 'Neu in ABIQUEST' })).toHaveCount(0);
 });
+
+test('Tutor stellt Formeln dar und erklärt Grundwissen auch ohne Unterlagen', async ({ page }) => {
+  const prompts: string[] = [];
+  let system = '';
+  await page.route('https://generativelanguage.googleapis.com/**', async (route) => {
+    if (route.request().url().includes('/models?')) return route.fulfill({ json: { models: [{ name: 'models/gemini-3.8-flash', supportedGenerationMethods: ['generateContent'] }] } });
+    const b = JSON.parse(route.request().postData() ?? '{}');
+    system = b.systemInstruction?.parts?.[0]?.text ?? system;
+    prompts.push(b.contents.at(-1).parts[0].text);
+    return route.fulfill({ json: { candidates: [{ content: { parts: [{ text: 'Du rechnest nur die Zähler zusammen:\n\n$$\\frac{1}{4} + \\frac{2}{4} = \\frac{3}{4}$$\n\n2. **Malnehmen:** Zähler $\\cdot$ Zähler und Nenner $\\cdot$ Nenner.' }] } }] } });
+  });
+  await newProfile(page, 'Freundin', true);
+  await setGeminiKey(page);
+  await nav(page, 'Tutor');
+  await page.fill('textarea[placeholder="Deine Frage …"]', 'Wie rechne ich mit Brüchen?');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.katex-display')).toHaveCount(1);
+  await expect(page.locator('.katex')).toHaveCount(3);
+  await expect(page.getByText('$$')).toHaveCount(0);
+  expect(system).toContain('Grundwissen');
+  expect(system).toContain('LaTeX');
+});

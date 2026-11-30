@@ -12,6 +12,16 @@ export interface Release { id: string; date: string; highlights: string[]; minor
 
 export const RELEASES: Release[] = [
   {
+    id: '2026-11-30-4',
+    date: '30.11.2026',
+    highlights: [
+      '🧮 Mathe-Formeln werden jetzt als echte Formeln angezeigt',
+      '🧠 Prof. Dr. Keet erklärt Grundwissen auch ohne passende Unterlagen',
+      '📄 Lernzettel, Quiz & Aufgaben auch für Themen ohne Heft (z. B. vor Kursbeginn)',
+    ],
+    minor: true,
+  },
+  {
     id: '2026-11-30-3',
     date: '30.11.2026',
     highlights: ['🐾 Prof. Dr. Keet beginnt seine Antworten jetzt mit einem kurzen Miau'],

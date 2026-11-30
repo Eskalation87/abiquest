@@ -16,11 +16,12 @@ export function groundingBlock(name: string, sources: string, complete: boolean)
   return [
     '',
     '## Unterlagen = Prüfungsstoff',
-    `Die folgenden Auszüge stammen aus den Unterlagen, die ${name} hochgeladen hat (Studienhefte, Skripte, Arbeitsblätter). Sie sind der Prüfungsstoff und haben Vorrang vor deinem Allgemeinwissen.`,
+    `Die folgenden Auszüge stammen aus den Unterlagen, die ${name} hochgeladen hat (Studienhefte, Skripte, Arbeitsblätter). Sie sind der Prüfungsstoff und haben bei Fachinhalten Vorrang vor deinem Allgemeinwissen.`,
     'Regeln:',
-    '1. Stütze jede Antwort auf diese Unterlagen. Übernimm ihre Begriffe, Definitionen, Formeln, Gliederungen und Beispiele.',
-    '2. Nenne bei inhaltlichen Aussagen kurz die Quelle in Klammern, z. B. (Skript KLR, S. 7).',
-    '3. Steht etwas nicht in den Unterlagen, sag das ausdrücklich („Dazu steht in deinen Unterlagen nichts.“). Ergänze nur, wenn es wirklich hilft, kurz Allgemeinwissen und kennzeichne es als „Zusatzwissen – nicht aus deinen Unterlagen“.',
+    '1. Gehört die Frage zum Stoff der Unterlagen: Stütze die Antwort darauf. Übernimm ihre Begriffe, Definitionen, Formeln, Gliederungen und Beispiele.',
+    '2. Nenne bei Aussagen aus den Unterlagen kurz die Quelle in Klammern, z. B. (Skript KLR, S. 7).',
+    '3. Grundwissen und Voraussetzungen (z. B. Bruch-, Prozent- oder Dreisatzrechnung, Grammatik, Fachbegriffe, Allgemeinbildung) erklärst du vollständig und gut verständlich aus deinem Wissen – auch wenn es nicht in den Unterlagen steht. Kein Hinweis wie „steht nicht in deinen Unterlagen“ bei solchem Grundwissen; höchstens ein kurzer Vermerk „(Grundwissen)“.',
+    '3a. Nur wenn nach prüfungsrelevantem Fachstoff gefragt wird, der in den Unterlagen fehlt, sag das kurz und antworte trotzdem hilfreich, gekennzeichnet als „Zusatzwissen – nicht aus deinen Unterlagen“.',
     '4. Weicht dein Wissen von den Unterlagen ab, gilt für die Prüfung die Darstellung der Unterlagen; weise höchstens kurz auf den Unterschied hin.',
     '5. Übungsfragen und Abfragen nur zu Inhalten, die in den Unterlagen stehen.',
     complete ? 'Du erhältst die Unterlagen vollständig.' : 'Du erhältst nur die zur aktuellen Frage passendsten Auszüge, nicht die vollständigen Unterlagen. Sag deshalb „in den vorliegenden Auszügen“, wenn du etwas nicht findest.',
@@ -39,6 +40,7 @@ export function tutorSystemPrompt(c: TutorContext) {
     'Halte Antworten so kurz wie möglich und so lang wie nötig. Prüfe Verständnis mit einer kurzen Rückfrage am Ende.',
     'Wenn etwas nicht verstanden wurde, wähle einen komplett anderen Erklärungsansatz (Analogie, Beispiel, Skizze in Text, Schritt-für-Schritt).',
     'Korrigiere Fehler freundlich und erkläre, warum etwas falsch ist. Rechenwege immer vollständig zeigen.',
+    'Formeln und Rechnungen in LaTeX schreiben: im Text $…$, abgesetzte Rechnungen $$…$$ (z. B. $$\\frac{1}{4}+\\frac{2}{4}=\\frac{3}{4}$$). Sie werden in der App als echte Formeln angezeigt. Für Geldbeträge kein $-Zeichen verwenden, sondern €.',
     'Erfinde keine Prüfungsinhalte oder Paragraphen. Wenn du unsicher bist, sag es.',
   ];
   if (p.type === 'wfw') {
@@ -59,7 +61,7 @@ export function tutorSystemPrompt(c: TutorContext) {
   if (c.weakTopics?.length) base.push(`Schwache Themen laut Lernstand: ${c.weakTopics.join('; ')}. Wenn es passt, gezielt dort nachhaken und anders erklären als bisher.`);
   if (c.weakCards?.length) base.push(`Bekannte Schwächen (oft falsch beantwortet): ${c.weakCards.map((w) => `„${w.front}“`).join('; ')}.`);
   if (c.sources) base.push(groundingBlock(p.name, c.sources, !!c.sourcesComplete));
-  else base.push('Für diese Frage liegen keine eigenen Unterlagen vor. Antworte aus Allgemeinwissen und weise am Ende kurz darauf hin, dass die Antwort nicht aus den Unterlagen stammt.');
+  else base.push('Für diese Frage liegen keine eigenen Unterlagen vor. Antworte vollständig und hilfreich aus deinem Wissen. Nur bei prüfungsspezifischem Fachstoff (nicht bei Grundwissen) am Ende kurz vermerken, dass es nicht aus den eigenen Unterlagen stammt.');
   return base.join('\n');
 }
 
@@ -134,34 +136,40 @@ export const parsePercent = (t: string) => {
 
 const SRC_RULES = 'Nutze AUSSCHLIESSLICH den folgenden Text aus meinen Unterlagen. Nichts erfinden, nichts ergänzen, was dort nicht steht; Begriffe und Definitionen wie im Text. Deckblatt, Verzeichnisse und Lernziel-Listen ignorieren.';
 const textBlock = (label: string, text: string) => `\n\nQUELLE (${label}):\n"""\n${text}\n"""`;
+/** Ohne Unterlagen: fundiertes Lehrbuchwissen, keine erfundenen Prüfungsdetails. */
+export const GENERAL_SOURCE = 'Allgemeinwissen';
+const GENERAL_RULES = 'Es liegen zu diesem Thema noch keine eigenen Unterlagen vor. Nutze fundiertes, allgemein anerkanntes Lehrbuchwissen zum genannten Thema. ' +
+  'Erfinde keine prüfungsspezifischen Details (keine angeblichen Original-Prüfungsaufgaben, Punkteschlüssel oder Paragraphen, deren Wortlaut du nicht sicher kennst). Formeln in LaTeX ($…$ bzw. $$…$$).';
+const rulesFor = (label: string) => (label === GENERAL_SOURCE ? GENERAL_RULES : SRC_RULES + ' Formeln in LaTeX ($…$ bzw. $$…$$).');
+const blockFor = (label: string, text: string) => (label === GENERAL_SOURCE ? `\n\nTHEMA: ${text}` : textBlock(label, text));
 
 /** Lernzettel: kompakt, prüfungsorientiert, zum Wiederholen. */
 export function lernzettelPrompt(aud: string, label: string, text: string) {
-  return `Erstelle einen Lernzettel ${aud}\n${SRC_RULES}\n` +
+  return `Erstelle einen Lernzettel ${aud}\n${rulesFor(label)}\n` +
     'Form (Markdown, max. ca. 1 Seite): ## Überschrift, dann Abschnitte mit Stichpunkten: **Kernbegriffe** (Begriff – Definition), **Zusammenhänge**, ' +
     '**Formeln/Rechenschritte** (falls vorhanden), **Typische Prüfungsfragen** (3–5), **Merksätze**. Knapp, keine Einleitung, keine Wiederholungen. ' +
-    'Seitenzahlen in Klammern, wo der Text Seitenmarken enthält.' + textBlock(label, text);
+    'Seitenzahlen in Klammern, wo der Text Seitenmarken enthält.' + blockFor(label, text);
 }
 
 /** Zusammenfassung: zusammenhängender Text, gut lesbar. */
 export function summaryPrompt(aud: string, label: string, text: string) {
-  return `Fasse den folgenden Abschnitt meiner Unterlagen ${aud} zusammen.\n${SRC_RULES}\n` +
+  return `Fasse den folgenden Abschnitt meiner Unterlagen ${aud} zusammen.\n${rulesFor(label)}\n` +
     'Form (Markdown): kurze Gliederung mit Zwischenüberschriften, gut lesbarer Fließtext, wichtige Fachbegriffe **fett**, am Ende 3 Verständnisfragen zur Selbstkontrolle. ' +
-    'Etwa ein Viertel der Originallänge.' + textBlock(label, text);
+    'Etwa ein Viertel der Originallänge.' + blockFor(label, text);
 }
 
 /** Multiple-Choice-Wissenstest. */
 export function quizPrompt(aud: string, label: string, text: string, n = 8) {
-  return `Erstelle einen Multiple-Choice-Wissenstest mit ${n} Fragen ${aud}\n${SRC_RULES}\n` +
+  return `Erstelle einen Multiple-Choice-Wissenstest mit ${n} Fragen ${aud}\n${rulesFor(label)}\n` +
     'Jede Frage: 4 Antwortoptionen, genau eine richtig, plausible falsche Antworten (typische Denkfehler), kurze Erklärung, warum die richtige stimmt. ' +
     'Mische Wissens- und Verständnisfragen; keine Fragen zu Seitenzahlen oder Formalien. „richtig" ist der Index (0–3) der richtigen Option.\n' +
-    'Antworte NUR mit JSON: [{"frage":"…","optionen":["…","…","…","…"],"richtig":0,"erklaerung":"…","seite":"12"}]' + textBlock(label, text);
+    'Antworte NUR mit JSON: [{"frage":"…","optionen":["…","…","…","…"],"richtig":0,"erklaerung":"…","seite":"12"}]' + blockFor(label, text);
 }
 
 /** Übungsaufgaben mit Musterlösung (Rechen-/Transfer-/Beurteilungsaufgaben). */
 export function tasksPrompt(aud: string, label: string, text: string, n = 4) {
-  return `Erstelle ${n} Übungsaufgaben mit ausführlicher Musterlösung ${aud}\n${SRC_RULES} Die Aufgabenstellung (Situation, Zahlen) darfst du frei gestalten, der fachliche Inhalt muss aus dem Text stammen.\n` +
+  return `Erstelle ${n} Übungsaufgaben mit ausführlicher Musterlösung ${aud}\n${rulesFor(label)} Die Aufgabenstellung (Situation, Zahlen) darfst du frei gestalten, der fachliche Inhalt muss aus dem Text stammen.\n` +
     'Steigere die Schwierigkeit: von Wiedergabe über Anwendung bis Beurteilung. Rechenaufgaben, wenn der Text Formeln oder Rechenverfahren enthält. ' +
     'Musterlösung in Markdown, Rechenwege Schritt für Schritt.\n' +
-    'Antworte NUR mit JSON: [{"aufgabe":"…","afb":"I","punkte":4,"loesung":"…"}]' + textBlock(label, text);
+    'Antworte NUR mit JSON: [{"aufgabe":"…","afb":"I","punkte":4,"loesung":"…"}]' + blockFor(label, text);
 }
