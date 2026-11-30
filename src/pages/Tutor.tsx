@@ -10,6 +10,7 @@ import { useAI } from '../ui/useAI';
 import { useAIStatus } from '../ui/useAIStatus';
 import { useApp } from '../ui/state';
 import { loadStrengths } from '../domain/weakness';
+import { langFor, MicButton, SpeakButton } from '../ui/speech';
 
 export default function Tutor() {
   const { profile, arg } = useApp();
@@ -113,7 +114,7 @@ export default function Tutor() {
               {m.role === 'assistant' && m.sources && (m.sources.length
                 ? <div className="mt-2 border-t border-slate-200 pt-1 text-[11px] opacity-70 dark:border-white/10">📎 Quellen: {m.sources.join(' · ')}</div>
                 : <div className="mt-2 text-[11px] opacity-60">ℹ️ Ohne Unterlagen beantwortet</div>)}
-              {m.provider && <div className="mt-1 text-[10px] opacity-50">{m.provider}</div>}
+              {m.role === 'assistant' && <div className="mt-1 flex items-center gap-2 text-[10px] opacity-60"><SpeakButton text={m.content} lang={langFor(subjects?.find((s) => s.id === chat?.subjectId)?.name)} />{m.provider && <span>{m.provider}</span>}</div>}
             </div>
           </div>
         ))}
@@ -125,6 +126,7 @@ export default function Tutor() {
       </div>
       <div className="mt-2 flex gap-2">
         <textarea className="input h-12 resize-none" placeholder="Deine Frage …" value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(input); } }} />
+        <MicButton lang={langFor(subjects?.find((s) => s.id === (chat?.subjectId ?? subjectId))?.name)} value={input} onText={setInput} />
         <button className="btn-primary" disabled={busy || !input.trim()} onClick={() => send(input)}>➤</button>
       </div>
     </div>

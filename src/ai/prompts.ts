@@ -104,11 +104,14 @@ export function examPrompt(p: Profile, s: Subject, mode: 'schriftlich' | 'mündl
         `Nutze als Unternehmensfall eine Spedition im Luftfracht-Export. Gib Punktzahlen pro Teilaufgabe an (Summe 100). Keine Lösung zeigen.`
       : `Simuliere das situationsbezogene Fachgespräch (Wirtschaftsfachwirt IHK). Stelle eine Präsentationssituation mit Schwerpunkt Führung und Zusammenarbeit vor, dann stelle mir nacheinander Fragen. Warte jeweils auf meine Antwort.`;
   }
-  return mode === 'schriftlich'
+  const foreign = /englisch/i.test(s.name) ? 'Englisch' : /spanisch/i.test(s.name) ? 'Spanisch' : /französisch/i.test(s.name) ? 'Französisch' : '';
+  const langRule = foreign ? ` Die gesamte Prüfung (Aufgaben, Fragen, Rückfragen) läuft auf ${foreign}, wie im echten Abitur; nur organisatorische Hinweise auf Deutsch.` : '';
+  return (mode === 'schriftlich'
     ? `Erstelle eine realistische schriftliche Abiturprüfungsaufgabe im Fach ${s.name}${s.level ? ` (${s.level})` : ''}${p.abiTrack === 'extern-hh' ? ' im Stil der Hamburger Abiturprüfung (Externenprüfung)' : p.state ? ` nach den Vorgaben von ${p.state}` : ''}. ` +
       `Bearbeitungszeit ${minutes} Minuten. Mehrere Teilaufgaben, jeweils mit Operator und Anforderungsbereich (I, II, III) und Bewertungseinheiten. Keine Lösung zeigen.`
     : `Simuliere eine mündliche Abiturprüfung${p.abiTrack === 'extern-hh' ? ' (Hamburger Externenprüfung)' : ''} im Fach ${s.name} als Prüfungsausschuss (Vorsitz, Prüfer:in, Protokoll). ` +
-      'Gib mir eine Aufgabe mit Vorbereitungszeit, warte auf meinen Vortrag, dann stelle anspruchsvolle Rückfragen (Transfer, Begründung). Immer nur eine Frage auf einmal.';
+      'Gib mir eine Aufgabe mit Vorbereitungszeit, warte auf meinen Vortrag, dann stelle anspruchsvolle Rückfragen (Transfer, Begründung). Immer nur eine Frage auf einmal. ' +
+      'Meine Antworten können per Spracheingabe diktiert sein – kleine Erkennungsfehler (Groß-/Kleinschreibung, Satzzeichen, ähnlich klingende Wörter) nicht bewerten.') + langRule;
 }
 
 export function gradePrompt(p: Profile, s: Subject, task: string, answer: string, mode: 'schriftlich' | 'mündlich', sources?: string) {
@@ -117,6 +120,7 @@ export function gradePrompt(p: Profile, s: Subject, task: string, answer: string
     : p.type === 'wfw' ? 'fachliche Richtigkeit, Vollständigkeit, Rechenweg, Praxisbezug (IHK-Punkteschema 0–100, bestanden ab 50)'
       : 'Anforderungsbereiche I–III, fachliche Richtigkeit, Darstellung (Notenpunkte 0–15 und Prozent)';
   return `Bewerte meine Bearbeitung der folgenden Prüfungsaufgabe im Fach ${s.name}. Kriterien: ${crit}.\n` +
+    (mode === 'mündlich' ? 'Die Antworten können per Spracheingabe diktiert sein – Erkennungsfehler wie fehlende Satzzeichen nicht bewerten; „Ausdruck“ nach Wortwahl und Satzbau beurteilen.\n' : '') +
     'Gib: 1) Punkte pro Teilaufgabe, 2) Gesamt in Prozent als Zeile "GESAMT: xx %", 3) Fehler und Verbesserungen, 4) eine kurze Musterlösung.\n\n' +
     (sources ? 'Maßstab für fachliche Richtigkeit und Musterlösung sind meine Unterlagen (Auszüge unten). Weicht meine Antwort davon ab, ist das ein Fehler. Nenne in der Musterlösung die Quelle.\n\n' : '') +
     `AUFGABE:\n${task}\n\nMEINE ANTWORT:\n${answer}` +

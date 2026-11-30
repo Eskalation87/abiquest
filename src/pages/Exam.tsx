@@ -9,6 +9,7 @@ import type { ChatMsg } from '../ai/providers';
 import { Empty, Md } from '../ui/kit';
 import { useAI } from '../ui/useAI';
 import { useApp } from '../ui/state';
+import { canSpeak, langFor, MicButton, speak, SpeakButton, stopSpeaking } from '../ui/speech';
 
 export default function ExamPage() {
   const { profile, arg } = useApp();
@@ -91,6 +92,11 @@ function RunExam({ exam, onClose }: { exam: Exam; onClose: () => void }) {
   const [now, setNow] = useState(Date.now());
   const [reply, setReply] = useState('');
   const { run, busy, ui } = useAI();
+  const lang = langFor(subject?.name);
+  // Fragen des Ausschusses automatisch vorlesen (Einstellung bleibt auf dem Gerät)
+  const [autoSpeak, setAutoSpeak] = useState(() => { try { return localStorage.getItem('aq-autospeak') === '1'; } catch { return false; } });
+  const toggleSpeak = () => { const v = !autoSpeak; setAutoSpeak(v); try { localStorage.setItem('aq-autospeak', v ? '1' : '0'); } catch { /* egal */ } if (!v) stopSpeaking(); };
+  useEffect(() => () => stopSpeaking(), []);
   const done = !!exam.finishedAt;
   useEffect(() => { if (done) return; const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, [done]);
   useEffect(() => { if (done) return; const t = setTimeout(() => db.exams.update(exam.id, { answer }), 800); return () => clearTimeout(t); }, [answer]);
@@ -105,7 +111,7 @@ function RunExam({ exam, onClose }: { exam: Exam; onClose: () => void }) {
     setReply(''); setAnswer(JSON.stringify(msgs));
     const r = await run([{ role: 'system', content: tutorSystemPrompt({ profile, subject }) + (exam.sources ? groundingBlock(profile.name, exam.sources, false) : '') + '\nDu bist jetzt Prüfungsausschuss. Bleib in der Rolle, stelle eine Frage nach der anderen – nur zu Inhalten aus den Unterlagen.' },
       { role: 'assistant', content: exam.task }, ...msgs], 'quiz');
-    if (r) setAnswer(JSON.stringify([...msgs, { role: 'assistant', content: r.text }]));
+    if (r) { setAnswer(JSON.stringify([...msgs, { role: 'assistant', content: r.text }])); if (autoSpeak) speak(r.text, lang); }
   };
 
   const submit = async () => {
@@ -122,13 +128,21 @@ function RunExam({ exam, onClose }: { exam: Exam; onClose: () => void }) {
         <button className="text-sm text-violet-500" onClick={onClose}>← Zurück</button>
         {!done && <span className={`rounded-xl px-3 py-1 font-mono text-lg font-bold ${left < 300 ? 'bg-red-500/20 text-red-500' : 'bg-violet-500/15 text-violet-500'}`}>⏱ {String(mm).padStart(2, '0')}:{String(ss).padStart(2, '0')}</span>}
       </div>
-      <section className="card"><div className="label">Aufgabe · {subject?.name}</div><Md text={exam.task} />{exam.sourceNames?.length ? <div className="muted mt-2 border-t border-slate-200 pt-1 text-[11px] dark:border-white/10">📎 Grundlage: {exam.sourceNames.join(' · ')}</div> : null}</section>
+      <section className="card"><div className="flex items-center justify-between"><div className="label">Aufgabe · {subject?.name}</div>{exam.mode === 'mündlich' && <SpeakButton text={exam.task} lang={lang} />}</div><Md text={exam.task} />{exam.sourceNames?.length ? <div className="muted mt-2 border-t border-slate-200 pt-1 text-[11px] dark:border-white/10">📎 Grundlage: {exam.sourceNames.join(' · ')}</div> : null}</section>
       {exam.mode === 'schriftlich' ? (
         <textarea className="input min-h-[300px]" readOnly={done} placeholder="Deine Bearbeitung … (wird automatisch gespeichert)" value={answer} onChange={(e) => setAnswer(e.target.value)} />
       ) : (
         <section className="card space-y-2">
-          {transcript.map((m, i) => <div key={i} className={`rounded-xl p-2 text-sm ${m.role === 'user' ? 'bg-violet-600/15' : 'bg-slate-100 dark:bg-white/5'}`}><b className="text-xs">{m.role === 'user' ? 'Du' : 'Ausschuss'}</b><Md text={m.content} /></div>)}
-          {!done && <div className="flex gap-2"><textarea className="input h-20" placeholder="Deine Antwort / dein Vortrag …" value={reply} onChange={(e) => setReply(e.target.value)} /><button className="btn-primary" disabled={busy} onClick={oralSend}>➤</button></div>}
+          {!done && (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="muted">🎙 Sprachtraining: antworte per 🎤 und lass dir die Fragen vorlesen{lang !== 'de-DE' ? ` (${lang === 'en-GB' ? 'Englisch' : lang === 'es-ES' ? 'Spanisch' : lang})` : ''}.</span>
+              {canSpeak() && <button className={`rounded-lg px-2 py-1 ${autoSpeak ? 'bg-violet-600 text-white' : 'btn-ghost'}`} onClick={toggleSpeak}>🔊 Vorlesen {autoSpeak ? 'an' : 'aus'}</button>}
+            </div>
+          )}
+          {transcript.map((m, i) => <div key={i} className={`rounded-xl p-2 text-sm ${m.role === 'user' ? 'bg-violet-600/15' : 'bg-slate-100 dark:bg-white/5'}`}><div className="flex items-center justify-between"><b className="text-xs">{m.role === 'user' ? 'Du' : 'Ausschuss'}</b>{m.role !== 'user' && <SpeakButton text={m.content} lang={lang} />}</div><Md text={m.content} /></div>)}
+          {busy && <p className="muted animate-pulse text-xs">Der Ausschuss überlegt …</p>}
+          {!done && <div className="flex gap-2"><textarea className="input h-20" placeholder="Deine Antwort / dein Vortrag … (oder 🎤)" value={reply} onChange={(e) => setReply(e.target.value)} /><div className="flex flex-col gap-2"><MicButton lang={lang} value={reply} onText={setReply} /><button className="btn-primary" disabled={busy || !reply.trim()} onClick={oralSend}>➤</button></div></div>}
+          {!done && <p className="muted text-[11px]">Kein 🎤-Knopf zu sehen? Dann die Diktierfunktion der iPhone-Tastatur nutzen (Mikrofon unten rechts).</p>}
         </section>
       )}
       {!done ? <button className="btn-primary w-full !py-3" disabled={busy} onClick={submit}>✓ Abgeben & korrigieren lassen</button> : (
