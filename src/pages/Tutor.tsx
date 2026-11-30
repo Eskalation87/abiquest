@@ -11,7 +11,7 @@ import { useAIStatus } from '../ui/useAIStatus';
 import { useApp } from '../ui/state';
 import { loadStrengths } from '../domain/weakness';
 import { langFor, MicButton, SpeakButton } from '../ui/speech';
-import { KeetAvatar, TUTOR_NAME } from '../ui/Keet';
+import { catSound, KeetAvatar, TUTOR_NAME } from '../ui/Keet';
 
 export default function Tutor() {
   const { profile, arg } = useApp();
@@ -114,11 +114,12 @@ export default function Tutor() {
             {m.role === 'assistant' && <KeetAvatar size={30} className="mb-1" />}
             <div className={`max-w-[85%] rounded-2xl px-4 py-2 ${m.role === 'user' ? 'bg-violet-600 text-white' : 'bg-white dark:bg-white/10'}`}>
               {m.role === 'assistant' && <div className="mb-1 text-xs font-semibold text-violet-500">{TUTOR_NAME}</div>}
+              {m.role === 'assistant' && <div className="text-sm italic text-violet-400">{catSound(m.at)}</div>}
               {m.role === 'assistant' ? <Md text={m.content} /> : <div className="whitespace-pre-wrap text-sm">{m.content}</div>}
               {m.role === 'assistant' && m.sources && (m.sources.length
                 ? <div className="mt-2 border-t border-slate-200 pt-1 text-[11px] opacity-70 dark:border-white/10">📎 Quellen: {m.sources.join(' · ')}</div>
                 : <div className="mt-2 text-[11px] opacity-60">ℹ️ Ohne Unterlagen beantwortet</div>)}
-              {m.role === 'assistant' && <div className="mt-1 flex items-center gap-2 text-[10px] opacity-60"><SpeakButton text={m.content} lang={langFor(subjects?.find((s) => s.id === chat?.subjectId)?.name)} />{m.provider && <span>{m.provider}</span>}</div>}
+              {m.role === 'assistant' && <div className="mt-1 flex items-center gap-2 text-[10px] opacity-60"><SpeakButton text={`${catSound(m.at)} ${m.content}`} lang={langFor(subjects?.find((s) => s.id === chat?.subjectId)?.name)} />{m.provider && <span>{m.provider}</span>}</div>}
             </div>
           </div>
         ))}
