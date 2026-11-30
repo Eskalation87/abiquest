@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, uid } from '../db/db';
 import type { Material } from '../db/types';
 import { checkAchievements } from '../domain/actions';
+import { analyzeMaterial, moveMaterial } from '../domain/assign';
 import { extractPdfText, isImage, isPdf, ocrImage, ocrPdf } from '../domain/extract';
 import { Bar, Empty } from '../ui/kit';
 import { useApp } from '../ui/state';
@@ -37,7 +38,8 @@ export default function Materials() {
         await db.materials.update(m.id, { text, textSource: 'ocr', needsOcr: false });
         toast(text ? `${m.name}: Text erkannt` : `${m.name}: kein Text erkannt`);
       }
-      setPreview(m.id);
+      const note = await analyzeMaterial(m.id);
+      if (note) toast(note);
     } catch (e) {
       toast(`Texterkennung fehlgeschlagen: ${(e as Error).message}`);
     } finally { setJob(m.id, null); }
@@ -56,9 +58,17 @@ export default function Materials() {
     }
     toast(`${added.length} Datei(en) gespeichert`);
     checkAchievements(pid);
+    for (const m of added) if (m.text) { const note = await analyzeMaterial(m.id); if (note) toast(note); }
     // PDFs automatisch auslesen (schnell); Bilder per Knopf, weil OCR länger dauert
     for (const m of added) if (isPdf(m.mime, m.name)) await recognize(m);
   };
+
+  // Bereits vorhandene Materialien einmalig auswerten (Fach erkennen, Themen aus Inhaltsverzeichnis)
+  useEffect(() => {
+    const todo = (mats ?? []).filter((m) => m.text && !m.analyzed);
+    if (!todo.length) return;
+    (async () => { for (const m of todo) { const note = await analyzeMaterial(m.id); if (note) toast(note); } })();
+  }, [mats?.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const open = (blob: Blob) => { const u = URL.createObjectURL(blob); window.open(u, '_blank'); setTimeout(() => URL.revokeObjectURL(u), 60_000); };
   const srcLabel = { datei: 'aus Datei', pdf: 'aus PDF gelesen', ocr: 'per Texterkennung', manuell: 'manuell' };
@@ -87,8 +97,11 @@ export default function Materials() {
               <button className="text-xs text-red-500" onClick={() => confirm('Material löschen?') && db.materials.delete(m.id)}>✕</button>
             </div>
             {job && <div><div className="muted mb-1 text-xs">{job.label} …</div><Bar value={job.value} /></div>}
+            {(m.autoSubject || m.chapters?.length) ? (
+              <p className="muted text-xs">{m.autoSubject && '🤖 Fach automatisch erkannt (unten änderbar)'}{m.autoSubject && m.chapters?.length ? ' · ' : ''}{m.chapters?.length ? `📑 ${m.chapters.length} Themen aus dem Inhaltsverzeichnis` : ''}</p>
+            ) : null}
             <div className="flex flex-wrap gap-2">
-              <select className="input !w-auto min-w-0 max-w-full flex-1 basis-40 !py-1 text-xs" value={m.subjectId ?? ''} onChange={(e) => db.materials.update(m.id, { subjectId: e.target.value || undefined })}><option value="">– Fach –</option>{subjects?.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
+              <select className="input !w-auto min-w-0 max-w-full flex-1 basis-40 !py-1 text-xs" value={m.subjectId ?? ''} onChange={async (e) => { await moveMaterial(m.id, e.target.value || undefined); }}><option value="">– Fach –</option>{subjects?.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
               {canOcr && !job && (isPdf(m.mime, m.name) && !m.needsOcr && !m.text
                 ? <button className="btn-ghost !py-1 text-xs" onClick={() => recognize(m)}>📄 Text auslesen</button>
                 : <button className={`${m.needsOcr || (isImage(m.mime, m.name) && !m.text) ? 'btn-primary' : 'btn-ghost'} !py-1 text-xs`} onClick={() => recognize(m, true)}>🔍 {m.text ? 'OCR erneut' : 'Texterkennung (OCR)'}</button>)}

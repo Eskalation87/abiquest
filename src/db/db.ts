@@ -1,6 +1,6 @@
 import Dexie, { type Table } from 'dexie';
 import type {
-  AchievementRow, AIConfig, Card, Chat, Exam, Material, PlanItem, Profile, Review,
+  AchievementRow, AIConfig, Card, Chat, Exam, Material, Note, PlanItem, Profile, Review,
   Session, Snapshot, Subject, Topic, XpEvent,
 } from './types';
 
@@ -19,6 +19,7 @@ export class AbiquestDB extends Dexie {
   plans!: Table<PlanItem, string>;
   snapshots!: Table<Snapshot, string>;
   aiConfig!: Table<AIConfig, string>;
+  notes!: Table<Note, string>;
 
   constructor(name = 'abiquest') {
     super(name);
@@ -38,6 +39,8 @@ export class AbiquestDB extends Dexie {
       snapshots: 'id, profileId, at',
       aiConfig: 'id',
     });
+    // v2: Lernzettel, Zusammenfassungen, Quiz, Übungsaufgaben (bestehende Daten bleiben unverändert)
+    this.version(2).stores({ notes: 'id, profileId, subjectId, topicId' });
   }
 }
 
@@ -46,7 +49,7 @@ export const db = new AbiquestDB();
 /** Tabellen, die pro Profil getrennt sind (alles außer profiles/aiConfig). */
 export const PROFILE_TABLES = [
   'subjects', 'topics', 'cards', 'reviews', 'materials', 'chats', 'exams',
-  'xpEvents', 'sessions', 'achievements', 'plans',
+  'xpEvents', 'sessions', 'achievements', 'plans', 'notes',
 ] as const;
 export type ProfileTable = (typeof PROFILE_TABLES)[number];
 

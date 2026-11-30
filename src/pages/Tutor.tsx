@@ -29,6 +29,7 @@ export default function Tutor() {
   useEffect(() => {
     if (!arg) return;
     if (arg.startsWith('explain:')) { setChatId(null); setInput(`Ich habe diese Karteikarten falsch beantwortet. Erkläre mir die Inhalte bitte verständlich und frag mich danach kurz ab:\n- ${arg.slice(8).split(' || ').join('\n- ')}`); }
+    else if (arg.startsWith('ask:')) { const [sid, ...rest] = arg.slice(4).split('|'); setChatId(null); setSubjectId(sid); setMaterialId(''); setInput(rest.join('|')); }
     else if (arg.startsWith('mat:')) { setSubjectId(''); setMaterialId(arg.slice(4)); setChatId(null); }
     else { setSubjectId(arg); setMaterialId(''); setChatId(null); }
   }, [arg]);

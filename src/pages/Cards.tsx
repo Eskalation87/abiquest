@@ -10,6 +10,8 @@ import { Bar, Empty, Md } from '../ui/kit';
 import { useAI } from '../ui/useAI';
 import { useAIStatus } from '../ui/useAIStatus';
 import { ask, CARD_SCHEMA } from '../ai/providers';
+import { chapterOfPage, firstPage } from '../domain/toc';
+import { sourceForTopic } from '../domain/study';
 import { useApp } from '../ui/state';
 
 export default function Cards() {
@@ -154,7 +156,7 @@ function NewCards({ subjectId, topicId, materialId, onDone }: { subjectId?: stri
   const [count, setCount] = useState(12);
   const [front, setFront] = useState(''); const [back, setBack] = useState('');
   const [bulk, setBulk] = useState('');
-  const [draft, setDraft] = useState<{ front: string; back: string; source?: string; materialId?: string }[]>([]);
+  const [draft, setDraft] = useState<{ front: string; back: string; source?: string; materialId?: string; topicId?: string }[]>([]);
   const [draftSection, setDraftSection] = useState<{ mid: string; sec: number } | null>(null);
   const { run, busy, ui } = useAI();
   const aiStatus = useAIStatus();
@@ -175,9 +177,21 @@ function NewCards({ subjectId, topicId, materialId, onDone }: { subjectId?: stri
   const doc = docs.find((d) => d.id === mid);
   const sections = useMemo(() => (doc ? studySections(doc) : []), [doc]);
   const nextOpen = (d = doc) => { const done = new Set(d?.cardSections ?? []); return Math.max(0, sections.findIndex((_, i) => !done.has(i))); };
-  useEffect(() => { setSec(nextOpen()); }, [doc?.id, sections.length]);
+  // Thema mit Kapitel aus dem Inhaltsverzeichnis → passendes Heft und ersten Abschnitt des Kapitels vorwählen
+  const chapter = useMemo(() => {
+    for (const m of docs) { const c = m.chapters?.find((x) => x.topicId === tid); if (c) return { m, c }; }
+    return undefined;
+  }, [docs, tid]);
+  useEffect(() => { if (chapter && chapter.m.id !== mid) setMid(chapter.m.id); }, [chapter?.m.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (chapter && chapter.m.id === doc?.id) {
+      const k = sections.findIndex((p) => { const f = firstPage(p.pages); return f >= chapter.c.from && f <= chapter.c.to; });
+      if (k >= 0) { setSec(k); return; }
+    }
+    setSec(nextOpen());
+  }, [doc?.id, sections.length, chapter?.c.from]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const save = async (items: { front: string; back: string; source?: string; materialId?: string }[]) => {
+  const save = async (items: { front: string; back: string; source?: string; materialId?: string; topicId?: string }[]) => {
     if (!sid || !items.length) return;
     const n = await addCards(profile.id, sid, items, tid || undefined);
     toast(`${n} Karte(n) gespeichert`);
@@ -228,7 +242,9 @@ function NewCards({ subjectId, topicId, materialId, onDone }: { subjectId?: stri
   const toDraft = (items: { front: string; back: string; page?: string }[], index: number) => {
     const part = sections[index];
     if (!doc || !part) return;
-    setDraft(items.map((i) => ({ front: i.front, back: i.back, materialId: doc.id, source: `${doc.name}${i.page ? `, S. ${i.page}` : part.pages ? `, S. ${part.pages}` : ''}` })));
+    // Karte dem Kapitel-Thema zuordnen (aus dem Inhaltsverzeichnis), sofern kein Thema gewählt ist
+    const topicOf = (page?: string) => chapterOfPage(doc, firstPage(page ?? part.pages))?.topicId;
+    setDraft(items.map((i) => ({ front: i.front, back: i.back, materialId: doc.id, topicId: topicOf(i.page), source: `${doc.name}${i.page ? `, S. ${i.page}` : part.pages ? `, S. ${part.pages}` : ''}` })));
     setDraftSection({ mid: doc.id, sec: index });
   };
 
@@ -278,7 +294,14 @@ function NewCards({ subjectId, topicId, materialId, onDone }: { subjectId?: stri
   const genFromTopic = async () => {
     const s = subjects?.find((x) => x.id === sid); const t = topics?.find((x) => x.id === tid);
     const topic = t?.name ?? s?.name ?? '';
-    if (docs.length) {
+    const own = t ? sourceForTopic(t, materials ?? []) : null;
+    if (own) {
+      // Thema mit Kapitel: genau dessen Seiten
+      const items = await askCards(cardsFromTextPrompt(s?.name ?? '', own.label, own.text, count));
+      if (!items) return;
+      setDraft(items.map((i) => ({ front: i.front, back: i.back, materialId: own.materialId, source: own.label })));
+      setDraftSection(null);
+    } else if (docs.length) {
       const found = retrieve(docs, `${topic} ${s?.name ?? ''}`, 14000);
       const items = await askCards(cardsFromTextPrompt(s?.name ?? '', `Auszüge zum Thema „${topic}“`, formatSources(found.chunks), count));
       if (!items) return;

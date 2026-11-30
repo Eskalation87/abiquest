@@ -84,6 +84,12 @@ export interface Material {
   needsOcr?: boolean;
   /** Abschnitte (studySections), aus denen schon Karten erzeugt wurden */
   cardSections?: number[];
+  /** Kapitel aus dem Inhaltsverzeichnis (PDF-Seiten) und zugehörige Themen */
+  chapters?: { num: string; title: string; from: number; to: number; topicId?: string }[];
+  /** Inhaltsverzeichnis/Zuordnung wurde schon ausgewertet */
+  analyzed?: boolean;
+  /** Fach wurde automatisch erkannt (zur Anzeige) */
+  autoSubject?: boolean;
   addedAt: number;
 }
 
@@ -162,3 +168,26 @@ export interface AIConfig {
 }
 export type AITask = 'explain' | 'quiz' | 'grade' | 'cards';
 export interface UsageEntry { at: number; provider: string; model: string; ok: boolean; inTok?: number; outTok?: number; error?: string }
+
+/** Gespeicherter Lernstoff: Lernzettel, Zusammenfassung, Quiz oder Übungsaufgaben (aus den Unterlagen erzeugt). */
+export type NoteKind = 'lernzettel' | 'zusammenfassung' | 'quiz' | 'aufgaben';
+export interface QuizQuestion { frage: string; optionen: string[]; richtig: number; erklaerung?: string; seite?: string }
+export interface PracticeTask { aufgabe: string; afb?: string; punkte?: number; loesung: string }
+export interface Note {
+  id: string;
+  profileId: string;
+  subjectId: string;
+  topicId?: string;
+  materialId?: string;
+  kind: NoteKind;
+  title: string;
+  /** Markdown für Lernzettel/Zusammenfassung */
+  content?: string;
+  quiz?: QuizQuestion[];
+  tasks?: PracticeTask[];
+  /** Ergebnisse der Quiz-Durchläufe (für Schwächen-Analyse) */
+  results?: { at: number; correct: number; total: number; wrong: number[] }[];
+  /** Quellenangabe, z. B. „BIOQ01.pdf, S. 9–12" */
+  source?: string;
+  createdAt: number;
+}

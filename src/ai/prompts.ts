@@ -124,3 +124,37 @@ export const parsePercent = (t: string) => {
   const m = t.match(/GESAMT:\s*(\d{1,3})\s*%/i) ?? t.match(/(\d{1,3})\s*%/);
   return m ? Math.min(100, parseInt(m[1], 10)) : undefined;
 };
+
+const SRC_RULES = 'Nutze AUSSCHLIESSLICH den folgenden Text aus meinen Unterlagen. Nichts erfinden, nichts ergänzen, was dort nicht steht; Begriffe und Definitionen wie im Text. Deckblatt, Verzeichnisse und Lernziel-Listen ignorieren.';
+const textBlock = (label: string, text: string) => `\n\nQUELLE (${label}):\n"""\n${text}\n"""`;
+
+/** Lernzettel: kompakt, prüfungsorientiert, zum Wiederholen. */
+export function lernzettelPrompt(aud: string, label: string, text: string) {
+  return `Erstelle einen Lernzettel ${aud}\n${SRC_RULES}\n` +
+    'Form (Markdown, max. ca. 1 Seite): ## Überschrift, dann Abschnitte mit Stichpunkten: **Kernbegriffe** (Begriff – Definition), **Zusammenhänge**, ' +
+    '**Formeln/Rechenschritte** (falls vorhanden), **Typische Prüfungsfragen** (3–5), **Merksätze**. Knapp, keine Einleitung, keine Wiederholungen. ' +
+    'Seitenzahlen in Klammern, wo der Text Seitenmarken enthält.' + textBlock(label, text);
+}
+
+/** Zusammenfassung: zusammenhängender Text, gut lesbar. */
+export function summaryPrompt(aud: string, label: string, text: string) {
+  return `Fasse den folgenden Abschnitt meiner Unterlagen ${aud} zusammen.\n${SRC_RULES}\n` +
+    'Form (Markdown): kurze Gliederung mit Zwischenüberschriften, gut lesbarer Fließtext, wichtige Fachbegriffe **fett**, am Ende 3 Verständnisfragen zur Selbstkontrolle. ' +
+    'Etwa ein Viertel der Originallänge.' + textBlock(label, text);
+}
+
+/** Multiple-Choice-Wissenstest. */
+export function quizPrompt(aud: string, label: string, text: string, n = 8) {
+  return `Erstelle einen Multiple-Choice-Wissenstest mit ${n} Fragen ${aud}\n${SRC_RULES}\n` +
+    'Jede Frage: 4 Antwortoptionen, genau eine richtig, plausible falsche Antworten (typische Denkfehler), kurze Erklärung, warum die richtige stimmt. ' +
+    'Mische Wissens- und Verständnisfragen; keine Fragen zu Seitenzahlen oder Formalien. „richtig" ist der Index (0–3) der richtigen Option.\n' +
+    'Antworte NUR mit JSON: [{"frage":"…","optionen":["…","…","…","…"],"richtig":0,"erklaerung":"…","seite":"12"}]' + textBlock(label, text);
+}
+
+/** Übungsaufgaben mit Musterlösung (Rechen-/Transfer-/Beurteilungsaufgaben). */
+export function tasksPrompt(aud: string, label: string, text: string, n = 4) {
+  return `Erstelle ${n} Übungsaufgaben mit ausführlicher Musterlösung ${aud}\n${SRC_RULES} Die Aufgabenstellung (Situation, Zahlen) darfst du frei gestalten, der fachliche Inhalt muss aus dem Text stammen.\n` +
+    'Steigere die Schwierigkeit: von Wiedergabe über Anwendung bis Beurteilung. Rechenaufgaben, wenn der Text Formeln oder Rechenverfahren enthält. ' +
+    'Musterlösung in Markdown, Rechenwege Schritt für Schritt.\n' +
+    'Antworte NUR mit JSON: [{"aufgabe":"…","afb":"I","punkte":4,"loesung":"…"}]' + textBlock(label, text);
+}

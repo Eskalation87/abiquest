@@ -111,7 +111,7 @@ Hinweis: „Personalmanagement“ und „Projektmanagement“ sind keine eigenen
 | 3 | Dashboard, Navigation, Dark/Light, responsive | ✅ fertig |
 | 4 | Tutor (Chat, Kontext, Verlauf), Karteikarten mit SRS | ✅ fertig (Basis) |
 | 5 | Multi-KI: External, Ollama, Proxy (Claude/OpenAI/Gemini/kompatibel) | ✅ fertig (Basis), Kostenanzeige nur als Token-Log |
-| 6 | WfW-Modul: offizielle Struktur, Themen, Praxisbezug Spedition/Luftfracht im Tutor-Prompt | 🟡 Struktur fertig, Lernskripte/Aufgabenpools folgen |
+| 6 | WfW-Modul: offizielle Struktur, Themen, Praxisbezug Spedition/Luftfracht; Lernzettel, Quiz, Übungsaufgaben je Thema aus eigenen Unterlagen | ✅ fertig (Inhalte entstehen aus den eigenen Unterlagen) |
 | 7 | Abitur-Modul: Hamburger Externenprüfung (ILS), 8 Fächer, schriftlich/mündlich + eA frei einstellbar mit Regelprüfung, gemeinsame Termine (optional, änderbar), Themen per Liste aus Studienheften | ✅ fertig (Basis); fachspezifische Themenlisten folgen |
 | 8 | Gamification, Quests, Achievements, Lernplan | ✅ fertig (Basis) |
 | 9 | Speicherung, Export/Import, Snapshots, Lernstandsbericht | ✅ fertig |
@@ -148,3 +148,10 @@ Alle KI-Funktionen stützen sich auf die hochgeladenen Unterlagen (`src/domain/r
 - Ohne Unterlagen wird das sichtbar angezeigt, und die KI weist auf Allgemeinwissen hin.
 - **Heft-Bereinigung** (`cleanStudyText`): Antwortlinien (`____`), Punktlinien, wiederkehrende Kopf-/Fußzeilen, Silbentrennung, Titel-/Impressum-/Verzeichnis-Seiten werden vor Suche und Kartenerstellung entfernt (Praxis-Heft BIOQ01: −45 % Text). Gilt nur für mehrseitige Dokumente; kurze Notizen bleiben unverändert.
 - **Vorab-Erstellung:** Während die Karten eines Abschnitts geprüft werden, entstehen die des nächsten offenen Abschnitts im Hintergrund; „Übernehmen" zeigt sie sofort.
+
+## 11. Themen aus Inhaltsverzeichnis, automatische Zuordnung, Lernstoff je Thema
+
+- **Inhaltsverzeichnis** (`src/domain/toc.ts`): nummerierte Einträge („2.1 Biosphäre …… 17") werden erkannt; Kapitelanfänge werden im Text gesucht, sonst über den Abstand gedruckte/PDF-Seite geschätzt; Anhang („A. Lösungen") begrenzt das letzte Kapitel. Unterkapitel werden Themen („BIOQ01 · 1.1 Was ist Ökologie?"), `Material.chapters` speichert Seitenbereich + Thema.
+- **Fach-Erkennung** (`src/domain/assign.ts`): ILS-Kürzel im Dateinamen (BIO, CHE, DEU, MAT, ENG, SPA, GES, PGW …), sonst Fachbegriffe im Text – nur bei eindeutigem Ergebnis. Fachwechsel zieht Themen und Karten mit.
+- **Karten** aus einem Abschnitt bekommen automatisch das Kapitel-Thema → „Thema verstanden" funktioniert mit Heften.
+- **Lernstoff je Thema** (`src/ui/StudyTools.tsx`, Tabelle `notes`, Schema v2): Lernzettel, Zusammenfassung, Multiple-Choice-Quiz (75 XP ab 70 %, je Thema 1×/Tag, Ergebnisse gespeichert) und Übungsaufgaben mit Musterlösung, jeweils nur aus den Kapitelseiten. Aufgaben/Lernzettel lassen sich im Tutor besprechen.

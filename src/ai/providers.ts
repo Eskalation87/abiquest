@@ -12,6 +12,15 @@ export interface ChatRequest {
 /** Zeitlimit je Aufgabe: Erklärungen sollen schnell kommen, Karten/Aufgaben/Korrekturen brauchen länger. */
 export const TASK_TIMEOUT: Record<AITask, number> = { explain: 45000, cards: 120000, quiz: 120000, grade: 120000 };
 
+export const QUIZ_SCHEMA = {
+  type: 'ARRAY',
+  items: { type: 'OBJECT', properties: { frage: { type: 'STRING' }, optionen: { type: 'ARRAY', items: { type: 'STRING' } }, richtig: { type: 'INTEGER' }, erklaerung: { type: 'STRING' }, seite: { type: 'STRING' } }, required: ['frage', 'optionen', 'richtig'] },
+};
+export const TASK_SCHEMA = {
+  type: 'ARRAY',
+  items: { type: 'OBJECT', properties: { aufgabe: { type: 'STRING' }, afb: { type: 'STRING' }, punkte: { type: 'INTEGER' }, loesung: { type: 'STRING' } }, required: ['aufgabe', 'loesung'] },
+};
+
 export const CARD_SCHEMA = {
   type: 'ARRAY',
   items: { type: 'OBJECT', properties: { front: { type: 'STRING' }, back: { type: 'STRING' }, seite: { type: 'STRING' } }, required: ['front', 'back'] },

@@ -17,9 +17,9 @@ export async function awardXp(profileId: string, kind: XpKind, amount: number, r
   return amount;
 }
 
-export async function addCards(profileId: string, subjectId: string, items: { front: string; back: string; source?: string; materialId?: string }[], topicId?: string) {
+export async function addCards(profileId: string, subjectId: string, items: { front: string; back: string; source?: string; materialId?: string; topicId?: string }[], topicId?: string) {
   const now = Date.now();
-  const cards: Card[] = items.map((i) => ({ id: uid(), profileId, subjectId, topicId, front: i.front, back: i.back, source: i.source, materialId: i.materialId, createdAt: now, ...newCardState(now) }));
+  const cards: Card[] = items.map((i) => ({ id: uid(), profileId, subjectId, topicId: topicId ?? i.topicId, front: i.front, back: i.back, source: i.source, materialId: i.materialId, createdAt: now, ...newCardState(now) }));
   await db.cards.bulkAdd(cards);
   await checkAchievements(profileId);
   return cards.length;

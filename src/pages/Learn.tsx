@@ -9,6 +9,7 @@ import { seedHHExtern } from '../domain/profiles';
 import type { Profile } from '../db/types';
 import { Bar, Empty, fmtDate, Modal } from '../ui/kit';
 import { useApp } from '../ui/state';
+import { TopicStudy } from '../ui/StudyTools';
 
 export default function Learn() {
   const { profile, arg } = useApp();
@@ -97,6 +98,8 @@ function SubjectDetail({ subject, onBack, onEdit, edit, setEdit, save }: { subje
   const topics = useLiveQuery(() => db.topics.where('subjectId').equals(subject.id).toArray(), [subject.id]);
   const cards = useLiveQuery(() => db.cards.where('subjectId').equals(subject.id).toArray(), [subject.id]);
   const [name, setName] = useState('');
+  const [openTopic, setOpenTopic] = useState<string | null>(null);
+  const sorted = topics?.slice().sort((a, b) => a.name.localeCompare(b.name, 'de', { numeric: true }));
   const add = async () => {
     const names = name.split(/\r?\n/).map((x) => x.replace(/^\s*[-*\d.)]+\s*/, '').trim()).filter(Boolean);
     if (!names.length) return;
@@ -119,16 +122,26 @@ function SubjectDetail({ subject, onBack, onEdit, edit, setEdit, save }: { subje
       <section className="card">
         <h2 className="h2 mb-3">Themen</h2>
         <div className="space-y-2">
-          {!topics?.length && <p className="muted text-sm">Noch keine Themen. Tipp: Kapitel aus den Studienheften unten einfügen – eine Zeile pro Thema.</p>}
-        {topics?.map((t) => {
+          {!topics?.length && <p className="muted text-sm">Noch keine Themen. Lade ein Studienheft unter 📎 Materialien hoch – die Themen werden aus dem Inhaltsverzeichnis übernommen. Oder unten eintragen, eine Zeile pro Thema.</p>}
+        {sorted?.map((t) => {
             const n = cards?.filter((c) => c.topicId === t.id).length ?? 0;
+            const isOpen = openTopic === t.id;
             return (
-              <div key={t.id} className="flex items-center gap-2 rounded-xl bg-slate-50 p-2 dark:bg-white/5">
-                <span className="flex-1 text-sm">{t.status === 'verstanden' ? '✅' : t.status === 'in Arbeit' ? '🟡' : '⚪'} {t.name} <span className="muted text-xs">· {n} Karten</span></span>
-                <select className="input !w-auto !py-1 text-xs" value={t.status} onChange={(e) => setStatus(t.id, e.target.value as TopicStatus)}>
-                  <option>neu</option><option>in Arbeit</option><option>verstanden</option>
-                </select>
-                <button className="text-xs text-violet-500" onClick={() => go('cards', 'new:' + subject.id + ':' + t.id)}>＋Karten</button>
+              <div key={t.id} className="space-y-2 rounded-xl bg-slate-50 p-2 dark:bg-white/5">
+                <div className="flex items-center gap-2">
+                  <button className="min-w-0 flex-1 text-left text-sm" onClick={() => setOpenTopic(isOpen ? null : t.id)}>
+                    {t.status === 'verstanden' ? '✅' : t.status === 'in Arbeit' ? '🟡' : '⚪'} {t.name} <span className="muted text-xs">· {n} Karten</span> <span className="text-xs text-violet-500">{isOpen ? '▲' : '▼ Lernen'}</span>
+                  </button>
+                  <select className="input !w-auto !py-1 text-xs" value={t.status} onChange={(e) => setStatus(t.id, e.target.value as TopicStatus)}>
+                    <option>neu</option><option>in Arbeit</option><option>verstanden</option>
+                  </select>
+                </div>
+                {isOpen && (
+                  <>
+                    <TopicStudy topic={t} subject={subject} />
+                    <button className="text-xs text-violet-500" onClick={() => go('cards', 'new:' + subject.id + ':' + t.id)}>🃏 Karteikarten zu diesem Thema erstellen</button>
+                  </>
+                )}
               </div>
             );
           })}
