@@ -124,3 +124,35 @@ describe('Gemini JSON-Schema', () => {
     expect(bodies[1].generationConfig.responseSchema).toBeUndefined();
   });
 });
+
+describe('Gemini Überlastung', () => {
+  const LIST2 = { models: ['gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite'].map((n) => ({ name: `models/${n}`, supportedGenerationMethods: ['generateContent'] })) };
+  it('fragt auch ein Lite-Modell und nimmt es, wenn die anderen überlastet sind', async () => {
+    const { saveAIConfig } = await import('./providers');
+    await saveAIConfig({ geminiKey: 'K20', geminiModel: undefined, geminiBlocked: [] });
+    vi.stubGlobal('fetch', vi.fn((url: string) => url.includes('/models?') ? json(LIST2)
+      : url.includes('lite') ? json({ candidates: [{ content: { parts: [{ text: 'Lite OK' }] } }] })
+        : json({ error: { message: 'This model is currently experiencing high demand.' } }, 503)));
+    const r = await geminiChat('K20', { messages: [{ role: 'user', content: 'x' }] });
+    expect(r.model).toBe('gemini-3.5-flash-lite');
+  });
+  it('wartet bei Überlastung und versucht es erneut', async () => {
+    const { saveAIConfig } = await import('./providers');
+    await saveAIConfig({ geminiKey: 'K21', geminiModel: undefined, geminiBlocked: [] });
+    let calls = 0;
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.includes('/models?')) return json(LIST2);
+      calls++;
+      return calls <= 4 ? json({ error: { message: 'high demand' } }, 503) : json({ candidates: [{ content: { parts: [{ text: 'Zweiter Versuch' }] } }] });
+    }));
+    const r = await geminiChat('K21', { messages: [{ role: 'user', content: 'x' }] });
+    expect(r.text).toBe('Zweiter Versuch');
+    expect(calls).toBeGreaterThan(4);
+  }, 20000);
+  it('meldet anhaltende Überlastung verständlich', async () => {
+    const { saveAIConfig } = await import('./providers');
+    await saveAIConfig({ geminiKey: 'K22', geminiModel: undefined, geminiBlocked: [] });
+    vi.stubGlobal('fetch', vi.fn((url: string) => url.includes('/models?') ? json(LIST2) : json({ error: { message: 'high demand' } }, 503)));
+    await expect(geminiChat('K22', { messages: [{ role: 'user', content: 'x' }] })).rejects.toThrow(/überlastet.*nicht an der App/);
+  }, 30000);
+});

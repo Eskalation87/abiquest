@@ -153,7 +153,8 @@ async function geminiFetch(key: string, path: string, init?: RequestInit, timeou
   if (!r.ok) {
     const msg: string = j.error?.message ?? `HTTP ${r.status}`;
     if (/API key not valid|API_KEY_INVALID/i.test(msg)) throw Object.assign(new Error('Gemini: Schlüssel ungültig – bitte neu aus aistudio.google.com kopieren.'), { fatal: true });
-    if (r.status === 429) throw Object.assign(new Error(`Gemini: Tageslimit/Kontingent erreicht (${msg.slice(0, 120)})`), { unavailable: /limit: 0\b/.test(msg) });
+    if (r.status === 429) throw Object.assign(new Error(`Kontingent erreicht (${msg.slice(0, 90)})`), { unavailable: /limit: 0\b/.test(msg), quota: true });
+    if (r.status === 503 || r.status === 500 || /high demand|overloaded|unavailable/i.test(msg)) throw Object.assign(new Error('überlastet'), { overloaded: true });
     if (r.status === 403) throw Object.assign(new Error(`Gemini: Zugriff verweigert (${msg.slice(0, 160)})`), { fatal: true });
     throw Object.assign(new Error(`Gemini (${r.status}): ${msg.slice(0, 200)}`), { unavailable: r.status === 404 });
   }
@@ -197,6 +198,8 @@ export function thinkingConfig(model: string): Record<string, unknown> | undefin
 }
 
 interface GeminiPayload { systemInstruction?: unknown; contents: unknown; generationConfig: Record<string, unknown> }
+/** Modelle mit erschöpftem Kontingent (Schlüssel|Modell → bis wann überspringen). */
+const quotaUntil = new Map<string, number>();
 /** Modelle, die das JSON-Schema ablehnen. */
 const noSchema = new Set<string>();
 
@@ -261,27 +264,50 @@ export async function geminiChat(key: string, req: ChatRequest, timeoutMsIn?: nu
 
   let list: string[];
   try { list = await geminiModels(key); }
-  catch (e) { if ((e as { fatal?: boolean }).fatal) throw e; list = ['gemini-flash-latest']; }
-  const candidates = list.filter((m) => m !== remembered && !blocked.has(m)).slice(0, 4);
-  if (!candidates.length) throw new Error(errors.join(' | ') || 'Gemini: kein nutzbares Modell gefunden.');
+  catch (e) { if ((e as { fatal?: boolean }).fatal) throw e; list = ['gemini-flash-latest', 'gemini-flash-lite-latest']; }
 
-  setAIStatus(`Suche schnellstes Modell (${candidates.length} gleichzeitig) …`);
-  const stop = new AbortController();
-  const attempts = candidates.map((m) => geminiOnce(key, m, body, timeoutMs, stop.signal).catch(async (e) => {
-    if ((e as { unavailable?: boolean }).unavailable) await block(m);
-    errors.push(`${m}: ${(e as Error).message}`);
-    throw e;
-  }));
-  try {
-    const res = await Promise.any(attempts);
-    stop.abort(); // übrige Anfragen abbrechen
-    if (sameKey) await saveAIConfig({ geminiModel: res.model });
-    return res;
-  } catch (e) {
-    const fatal = (e as AggregateError).errors?.find((x: { fatal?: boolean }) => x?.fatal);
-    if (fatal) throw fatal;
-    throw new Error(errors.join(' | '));
+  // Bei Überlastung (503) mehrfach mit wachsender Pause erneut versuchen; „Lite"-Modelle sind oft weniger ausgelastet.
+  const waits = [0, 3000, 8000];
+  let lastOverloaded = false;
+  for (let round = 0; round < waits.length; round++) {
+    if (waits[round]) {
+      for (let s = waits[round] / 1000; s > 0; s--) { setAIStatus(`Google ist gerade überlastet – neuer Versuch in ${s} s …`); await new Promise((r) => setTimeout(r, 1000)); }
+    }
+    const now = Date.now();
+    const usable = list.filter((m) => !blocked.has(m) && !((quotaUntil.get(`${key}|${m}`) ?? 0) > now) && (round > 0 || m !== remembered));
+    const lite = usable.filter((m) => /lite/.test(m));
+    const full = usable.filter((m) => !/lite/.test(m));
+    const candidates = [...full.slice(0, 3), ...lite.slice(0, 2)];
+    if (!candidates.length) break;
+
+    setAIStatus(round ? `Neuer Versuch (${round + 1}/${waits.length}) mit ${candidates.length} Modellen …` : `Suche schnellstes Modell (${candidates.length} gleichzeitig) …`);
+    const stop = new AbortController();
+    const roundErrors: { overloaded?: boolean; fatal?: boolean }[] = [];
+    const attempts = candidates.map((m) => geminiOnce(key, m, body, timeoutMs, stop.signal).catch(async (e) => {
+      if ((e as { unavailable?: boolean }).unavailable) await block(m);
+      // Kontingent erschöpft: Modell für 10 Minuten überspringen (Tageslimits erholen sich, daher nicht dauerhaft sperren)
+      if ((e as { quota?: boolean }).quota) quotaUntil.set(`${key}|${m}`, Date.now() + 10 * 60000);
+      roundErrors.push(e as object);
+      errors.push(`${m}: ${(e as Error).message}`);
+      throw e;
+    }));
+    try {
+      const res = await Promise.any(attempts);
+      stop.abort(); // übrige Anfragen abbrechen
+      if (sameKey) await saveAIConfig({ geminiModel: res.model });
+      return res;
+    } catch (e) {
+      const fatal = (e as AggregateError).errors?.find((x: { fatal?: boolean }) => x?.fatal);
+      if (fatal) throw fatal;
+      lastOverloaded = roundErrors.some((x) => x.overloaded);
+      if (!lastOverloaded) break; // nur bei Überlastung lohnt Warten
+    }
   }
+  if (lastOverloaded) {
+    throw new Error('Google Gemini ist gerade überlastet (auch nach mehreren Versuchen). Das liegt an Google, nicht an der App – bitte in ein paar Minuten erneut versuchen. '
+      + `Details: ${[...new Set(errors.map((x) => x.replace(/^[^:]+: /, '')))].join('; ').slice(0, 200)}`);
+  }
+  throw new Error(errors.join(' | ') || 'Gemini: kein nutzbares Modell gefunden.');
 }
 
 async function geminiChatClean(key: string, req: ChatRequest) {
