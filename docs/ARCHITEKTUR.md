@@ -146,3 +146,5 @@ Alle KI-Funktionen stützen sich auf die hochgeladenen Unterlagen (`src/domain/r
 - **Karteikarten:** Dokument in Lernabschnitte (~9.000 Zeichen); Karten ausschließlich aus dem Abschnittstext, mit Seitenangabe an der Karte (`Card.source`). Erledigte Abschnitte werden je Dokument gespeichert (`Material.cardSections`).
 - **Prüfungen:** Aufgabe aus Abschnitten der Unterlagen (Schwerpunkt → Suche, sonst Zufallsauswahl); dieselben Auszüge werden an der Prüfung gespeichert (`Exam.sources`) und für mündliche Rückfragen und Korrektur verwendet.
 - Ohne Unterlagen wird das sichtbar angezeigt, und die KI weist auf Allgemeinwissen hin.
+- **Heft-Bereinigung** (`cleanStudyText`): Antwortlinien (`____`), Punktlinien, wiederkehrende Kopf-/Fußzeilen, Silbentrennung, Titel-/Impressum-/Verzeichnis-Seiten werden vor Suche und Kartenerstellung entfernt (Praxis-Heft BIOQ01: −45 % Text). Gilt nur für mehrseitige Dokumente; kurze Notizen bleiben unverändert.
+- **Vorab-Erstellung:** Während die Karten eines Abschnitts geprüft werden, entstehen die des nächsten offenen Abschnitts im Hintergrund; „Übernehmen" zeigt sie sofort.

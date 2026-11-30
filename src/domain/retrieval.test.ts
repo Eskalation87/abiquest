@@ -42,3 +42,29 @@ describe('Textqualität', async () => {
     expect(textQuality('ÿþ#~^°§$€¥¤¶•ª±×÷¿¡ ÿþ#~^°§$€¥¤¶•ª±×÷¿¡ ÿþ#~^°§$€¥¤¶•ª±×÷¿¡').readable).toBe(false);
   });
 });
+
+describe('Heft-Bereinigung', async () => {
+  const { cleanStudyText } = await import('./retrieval');
+  const page = (n: number, body: string) => `--- Seite ${n} ---\n${body}`;
+  const heft = [
+    page(1, 'BIOQ01\nÖkologie\nTeil 1'),
+    page(2, '© Fernstudienzentrum Hamburg\nAlle Rechte vorbehalten. Das Studienheft ist urheberrechtlich geschützt.'),
+    page(3, 'Inhaltsverzeichnis\n1 Einführung ........................ 3\n1.1 Was ist Ökologie? ........... 4'),
+    ...[4, 5, 6, 7, 8].map((n) => page(n, `${n} BIOQ01\n1 Einführung\nDie Ökologie untersucht Wechselbeziehungen. Seepferdchen werden von ih -\nren Fressfeinden kaum entdeckt.\n2.${n} Definieren Sie Begriff ${n}.\n${'_'.repeat(300)}\n© Fernstudienzentrum Hamburg`)),
+    page(9, 'F. Sachwortverzeichnis\nabiotisch ........ 8\nBiom ........ 22'),
+  ].join('\n\n');
+  const clean = cleanStudyText(heft);
+  it('entfernt Antwortlinien, Kopfzeilen und Silbentrennung', () => {
+    expect(clean).not.toContain('___');
+    expect(clean).not.toMatch(/BIOQ01|Fernstudienzentrum/);
+    expect(clean).toContain('ihren Fressfeinden');
+    expect(clean).toContain('2.6 Definieren Sie Begriff 6.');
+  });
+  it('lässt Titel, Impressum und Verzeichnisse weg, behält Seitenmarken', () => {
+    expect(clean).not.toMatch(/Inhaltsverzeichnis|Sachwortverzeichnis|Rechte vorbehalten/);
+    expect(clean.startsWith('--- Seite 4 ---')).toBe(true);
+  });
+  it('lässt kurze eigene Notizen unverändert', () => {
+    expect(cleanStudyText('Mitochondrien = Kraftwerke der Zelle')).toBe('Mitochondrien = Kraftwerke der Zelle');
+  });
+});

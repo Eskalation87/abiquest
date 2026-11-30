@@ -37,8 +37,55 @@ function stem(w: string) {
   return w;
 }
 
+/**
+ * Bereinigt ausgelesenen Heft-Text für Lernzwecke (typisch für Studienhefte):
+ * Antwortlinien (____), Punktlinien im Verzeichnis, wiederkehrende Kopf-/Fußzeilen,
+ * Silbentrennung am Zeilenende, Impressum-, Titel-, Inhalts- und Stichwortverzeichnis-Seiten.
+ * Seitenmarken („--- Seite N ---") bleiben erhalten.
+ */
+export function cleanStudyText(text: string): string {
+  const parts = text.split(/^--- Seite (\d+) ---\n?/m);
+  const pages: { n?: number; body: string }[] = [];
+  if (parts[0].trim()) pages.push({ body: parts[0] });
+  for (let i = 1; i < parts.length; i += 2) pages.push({ n: +parts[i], body: parts[i + 1] ?? '' });
+
+  // Zeilen ohne Ziffern vergleichen: „3 Ökosysteme" und „Ökosysteme 3" sind dieselbe Kopfzeile
+  const key = (l: string) => l.replace(/[\d_.]+/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const edge = (b: string) => { const ls = b.split('\n').map((x) => x.trim()).filter(Boolean); return [...ls.slice(0, 3), ...ls.slice(-2)]; };
+  const freq = new Map<string, number>();
+  for (const p of pages) for (const k of new Set(edge(p.body).map(key))) if (k) freq.set(k, (freq.get(k) ?? 0) + 1);
+  const minRepeat = Math.max(3, Math.ceil(pages.length * 0.12));
+  const isHeader = (l: string) => {
+    const k = key(l);
+    if (!k) return /^\s*\d{1,4}\s*$/.test(l); // reine Seitenzahl
+    return k.length <= 60 && (freq.get(k) ?? 0) >= minRepeat;
+  };
+
+  const out: string[] = [];
+  for (const p of pages) {
+    let b = p.body
+      .replace(/_{3,}/g, ' ')              // Antwortlinien
+      .replace(/(?:\.\s?){4,}\s*\d*/g, ' ') // Punktlinien im Verzeichnis
+      .replace(/(\p{L}) ?-\n(\p{Ll})/gu, '$1$2'); // Silbentrennung („ih -\nren")
+    const lines = b.split('\n');
+    const n = lines.length;
+    b = lines.filter((l, i) => !((i < 4 || i >= n - 3) && (isHeader(l) || /^\s*\p{Lu}\s*$/u.test(l)))).join('\n')
+      .replace(/^[ \t]+$/gm, '').replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+    const plain = b.replace(/\s+/g, ' ');
+    const paged = p.n != null && pages.length > 3; // Filter nur für Hefte mit mehreren Seiten
+    const short = paged && plain.length < 60;
+    const legal = paged && /alle rechte vorbehalten|urheberrechtlich geschützt|personenbezeichnungen/i.test(plain) && plain.length < 2500;
+    const index = paged && (/^(?:[A-Z]\.\s*)?(?:inhaltsverzeichnis|sachwortverzeichnis|stichwortverzeichnis|literaturverzeichnis|abbildungsverzeichnis|register|index)\b/im.test(b)
+      || (() => { const ls = b.split('\n').filter((l) => l.trim()); return ls.length > 8 && ls.filter((l) => /\s\d{1,3}\s*$/.test(l)).length / ls.length > 0.5; })());
+    if (short || legal || index) continue;
+    if (!b) continue;
+    out.push(p.n != null ? `--- Seite ${p.n} ---\n${b}` : b);
+  }
+  return out.join('\n\n');
+}
+
 /** Zerlegt einen Text in Abschnitte (~size Zeichen) an Absatzgrenzen und merkt sich die Seiten. */
-export function chunkText(text: string, size = 1800): { text: string; pages?: string }[] {
+export function chunkText(text: string, size = 1800, pageBreakAt = 0.3): { text: string; pages?: string }[] {
   const out: { text: string; pages?: string }[] = [];
   let page: number | undefined;
   let buf = '';
@@ -54,7 +101,7 @@ export function chunkText(text: string, size = 1800): { text: string; pages?: st
     if (m) {
       page = +m[1];
       // An Seitenwechseln neu beginnen, damit Seitenangaben genau bleiben
-      if (buf.length > size * 0.3) flush();
+      if (buf.length > size * pageBreakAt) flush();
     }
     const body = m ? para.slice(m[0].length) : para;
     if (!body.trim()) continue;
@@ -71,9 +118,19 @@ export function chunkText(text: string, size = 1800): { text: string; pages?: st
   return out;
 }
 
+const cleanCache = new Map<string, { src: string; clean: string }>();
+/** Bereinigter Text eines Materials (zwischengespeichert, da bei jeder Frage gebraucht). */
+export function studyText(m: Material): string {
+  const c = cleanCache.get(m.id);
+  if (c && c.src === m.text) return c.clean;
+  const clean = cleanStudyText(m.text ?? '');
+  cleanCache.set(m.id, { src: m.text ?? '', clean });
+  return clean;
+}
+
 export function chunksOf(materials: Material[], size = 1800): Chunk[] {
   return materials.filter((m) => m.text?.trim()).flatMap((m) =>
-    chunkText(m.text!, size).map((c, i) => ({ materialId: m.id, materialName: m.name, index: i, pages: c.pages, text: c.text })));
+    chunkText(studyText(m), size).map((c, i) => ({ materialId: m.id, materialName: m.name, index: i, pages: c.pages, text: c.text })));
 }
 
 /** BM25-Bewertung aller Abschnitte zu einer Anfrage. */
@@ -156,8 +213,8 @@ export function sourceSummary(chunks: Chunk[]): string[] {
 }
 
 /** Größere Abschnitte für die Karten-/Aufgabenerstellung (ein Abschnitt = ein KI-Auftrag). */
-export function studySections(m: Material, size = 9000) {
-  return chunkText(m.text ?? '', size).map((c, i) => ({ index: i, pages: c.pages, text: c.text, preview: c.text.replace(/\s+/g, ' ').slice(0, 80) }));
+export function studySections(m: Material, size = 5000) {
+  return chunkText(studyText(m), size, 0.6).map((c, i) => ({ index: i, pages: c.pages, text: c.text, preview: c.text.replace(/\s+/g, ' ').slice(0, 80) }));
 }
 
 /**

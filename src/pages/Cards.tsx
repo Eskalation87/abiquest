@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/db';
 import type { Card } from '../db/types';
@@ -9,7 +9,7 @@ import { formatSources, materialsFor, retrieve, sourceSummary, studySections, te
 import { Bar, Empty, Md } from '../ui/kit';
 import { useAI } from '../ui/useAI';
 import { useAIStatus } from '../ui/useAIStatus';
-import { CARD_SCHEMA } from '../ai/providers';
+import { ask, CARD_SCHEMA } from '../ai/providers';
 import { useApp } from '../ui/state';
 
 export default function Cards() {
@@ -215,20 +215,65 @@ function NewCards({ subjectId, topicId, materialId, onDone }: { subjectId?: stri
     }
   };
 
-  const genFromSection = async () => {
-    const s = subjects?.find((x) => x.id === sid); const part = sections[sec];
-    if (!doc || !part) return;
+  const promptsFor = (index: number) => {
+    const s = subjects?.find((x) => x.id === sid); const part = sections[index];
+    if (!doc || !part) return null;
     const label = `${doc.name}${part.pages ? `, S. ${part.pages}` : ''}`;
-    const q = textQuality(part.text);
     const prompt = cardsFromTextPrompt(s?.name ?? '', label, part.text, count);
-    const retry = q.readable && part.text.length > 1500
+    const retry = textQuality(part.text).readable && part.text.length > 1500
       ? prompt + '\n\nHINWEIS: Dieser Abschnitt enthält fachliche Inhalte. Erstelle mindestens 3 Karten aus den fachlichen Stellen (Deckblatt/Inhaltsverzeichnis ignorieren).'
       : undefined;
-    const items = await askCards(prompt, retry);
-    if (!items) return;
-    setDraft(items.map((i) => ({ front: i.front, back: i.back, materialId: doc.id, source: `${doc.name}${i.page ? `, S. ${i.page}` : part.pages ? `, S. ${part.pages}` : ''}` })));
-    setDraftSection({ mid: doc.id, sec });
+    return { prompt, retry, part };
   };
+  const toDraft = (items: { front: string; back: string; page?: string }[], index: number) => {
+    const part = sections[index];
+    if (!doc || !part) return;
+    setDraft(items.map((i) => ({ front: i.front, back: i.back, materialId: doc.id, source: `${doc.name}${i.page ? `, S. ${i.page}` : part.pages ? `, S. ${part.pages}` : ''}` })));
+    setDraftSection({ mid: doc.id, sec: index });
+  };
+
+  /**
+   * Vorab-Erstellung: Während man die Karten eines Abschnitts prüft, werden die des nächsten
+   * offenen Abschnitts schon im Hintergrund erzeugt – „Übernehmen" zeigt sie dann sofort.
+   */
+  const prefetch = useRef(new Map<string, Promise<{ front: string; back: string; page?: string }[] | null>>());
+  const pfKey = (index: number) => `${doc?.id}:${index}:${count}`;
+  const [prefetching, setPrefetching] = useState<number | null>(null);
+  const startPrefetch = (after: number, alsoDone: number[] = []) => {
+    const done = new Set([...(doc?.cardSections ?? []), ...alsoDone, after]);
+    const next = sections.findIndex((_, i) => i > after && !done.has(i));
+    if (next < 0 || prefetch.current.has(pfKey(next))) return;
+    const pr = promptsFor(next);
+    if (!pr) return;
+    setPrefetching(next);
+    const job = (async () => {
+      try {
+        let items = parseCardLines((await ask({ messages: [{ role: 'user', content: pr.prompt }], task: 'cards', json: { schema: CARD_SCHEMA } })).text);
+        if (!items.length && pr.retry) items = parseCardLines((await ask({ messages: [{ role: 'user', content: pr.retry }], task: 'cards', json: { schema: CARD_SCHEMA } })).text);
+        return items.length ? items : null;
+      } catch { return null; } // z. B. kein API-Zugang → normal auf Knopfdruck
+      finally { setPrefetching((p) => (p === next ? null : p)); }
+    })();
+    prefetch.current.set(pfKey(next), job);
+  };
+
+  const genFromSection = async (index = sec) => {
+    const pr = promptsFor(index);
+    if (!pr) return;
+    const pending = prefetch.current.get(pfKey(index));
+    if (pending) {
+      prefetch.current.delete(pfKey(index));
+      setWaiting(true);
+      const items = await pending;
+      setWaiting(false);
+      if (items) { toDraft(items, index); startPrefetch(index); return; }
+    }
+    const items = await askCards(pr.prompt, pr.retry);
+    if (!items) return;
+    toDraft(items, index);
+    startPrefetch(index);
+  };
+  const [waiting, setWaiting] = useState(false);
 
   const genFromTopic = async () => {
     const s = subjects?.find((x) => x.id === sid); const t = topics?.find((x) => x.id === tid);
@@ -255,7 +300,13 @@ function NewCards({ subjectId, topicId, materialId, onDone }: { subjectId?: stri
       const done = [...new Set([...(m?.cardSections ?? []), draftSection.sec])].sort((a, b) => a - b);
       await db.materials.update(draftSection.mid, { cardSections: done });
       const next = sections.findIndex((_, i) => !done.includes(i));
-      if (next >= 0) setSec(next);
+      setDraft([]); setDraftSection(null);
+      if (next >= 0) {
+        setSec(next);
+        // Liegt der nächste Abschnitt schon vorbereitet bereit, direkt anzeigen
+        if (prefetch.current.has(pfKey(next))) void genFromSection(next);
+      }
+      return;
     }
     setDraft([]); setDraftSection(null);
   };
@@ -295,10 +346,12 @@ function NewCards({ subjectId, topicId, materialId, onDone }: { subjectId?: stri
             )}
             <div className="flex flex-wrap items-center gap-2">
               <select className="input !w-auto" value={count} onChange={(e) => setCount(+e.target.value)}>{[6, 12, 20, 30].map((n) => <option key={n} value={n}>bis {n} Karten</option>)}</select>
-              <button className="btn-primary" disabled={busy || !sections.length} onClick={genFromSection}>{busy ? '⏳ Erzeuge …' : '✨ Karten aus diesem Abschnitt'}</button>
+              <button className="btn-primary" disabled={busy || waiting || !sections.length} onClick={() => genFromSection()}>{busy || waiting ? '⏳ Erzeuge …' : '✨ Karten aus diesem Abschnitt'}</button>
             </div>
           </>
         )}
+        {waiting && <p className="muted animate-pulse text-xs">Fast fertig – dieser Abschnitt wurde schon im Hintergrund vorbereitet …</p>}
+        {prefetching != null && !waiting && <p className="muted text-xs">⚡ Abschnitt {prefetching + 1} wird im Hintergrund vorbereitet.</p>}
         {busy && <p className="muted animate-pulse text-xs">KI erstellt Karten … {aiStatus && `(${aiStatus})`} – das kann bei langen Abschnitten bis zu einer Minute dauern.</p>}
         {error && <p className="rounded-xl bg-red-500/10 p-2 text-xs text-red-600 dark:text-red-400">{error}</p>}
         {empty && (
