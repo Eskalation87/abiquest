@@ -12,6 +12,14 @@ export interface Release { id: string; date: string; highlights: string[]; minor
 
 export const RELEASES: Release[] = [
   {
+    id: '2026-11-30-5',
+    date: '30.11.2026',
+    highlights: [
+      '🎓 Neues Tutorial: kurze Vorführung aller wichtigen Funktionen – jederzeit unter Einstellungen → 🎓 Tutorial',
+    ],
+    minor: true,
+  },
+  {
     id: '2026-11-30-4',
     date: '30.11.2026',
     highlights: [

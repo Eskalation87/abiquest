@@ -9,6 +9,7 @@ export interface AppCtx {
   arg?: string;
   logout: () => void;
   toast: (m: string) => void;
+  startTour: () => void;
 }
 export const Ctx = createContext<AppCtx>(null as unknown as AppCtx);
 export const useApp = () => useContext(Ctx);

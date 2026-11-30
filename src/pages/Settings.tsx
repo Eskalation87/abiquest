@@ -13,12 +13,13 @@ import { useApp } from '../ui/state';
 import { useAIStatus } from '../ui/useAIStatus';
 
 export default function Settings() {
-  const [tab, setTab] = useState<'profil' | 'ki' | 'backup'>('profil');
+  const { arg, startTour } = useApp();
+  const [tab, setTab] = useState<'profil' | 'ki' | 'backup'>(arg === 'ki' ? 'ki' : 'profil');
   return (
     <div className="space-y-4">
       <h1 className="h1">Einstellungen</h1>
       <p className="muted -mt-2 text-xs">Version {__BUILD__}</p>
-      <div className="flex gap-2">{(['profil', 'ki', 'backup'] as const).map((t) => <button key={t} onClick={() => setTab(t)} className={`btn ${tab === t ? 'bg-violet-600 text-white' : 'btn-ghost'}`}>{t === 'profil' ? '👤 Profil' : t === 'ki' ? '🤖 KI-Anbieter' : '💾 Backup'}</button>)}</div>
+      <div className="flex flex-wrap gap-2">{(['profil', 'ki', 'backup'] as const).map((t) => <button key={t} onClick={() => setTab(t)} className={`btn ${tab === t ? 'bg-violet-600 text-white' : 'btn-ghost'}`}>{t === 'profil' ? '👤 Profil' : t === 'ki' ? '🤖 KI-Anbieter' : '💾 Backup'}</button>)}<button className="btn btn-ghost" onClick={startTour}>🎓 Tutorial</button></div>
       {tab === 'profil' ? <ProfileSettings /> : tab === 'ki' ? <AISettings /> : <BackupSettings />}
     </div>
   );

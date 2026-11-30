@@ -26,13 +26,14 @@ export async function nav(page: Page, label: string) {
   await page.locator('[role=dialog] button, .fixed button').filter({ hasText: label }).last().click();
 }
 
-export async function newProfile(page: Page, name: string, abitur = false) {
+export async function newProfile(page: Page, name: string, abitur = false, keepTour = false) {
   await page.goto('/');
   await page.getByText('Neues Profil').click();
   await page.locator('input').first().fill(name);
   if (abitur) await page.getByText('📚 Abitur').click();
   await page.getByText('Profil anlegen').click();
   await expect(page.locator('nav.grid')).toBeVisible();
+  if (!keepTour) await page.getByLabel('Tutorial schließen').click();
 }
 
 export async function setGeminiKey(page: Page) {

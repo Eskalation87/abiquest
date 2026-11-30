@@ -18,6 +18,7 @@ import Materials from './pages/Materials';
 import Stats from './pages/Stats';
 import Settings from './pages/Settings';
 import { UpdateInfo } from './ui/UpdateInfo';
+import { Tour, markTourForNewProfile, takeTourFlag } from './ui/Tour';
 
 const NAV: { id: Page; label: string; icon: string; mobile?: boolean }[] = [
   { id: 'dashboard', label: 'Start', icon: '🏠', mobile: true },
@@ -43,11 +44,13 @@ export default function App() {
   const [arg, setArg] = useState<string>();
   const [toasts, setToasts] = useState<{ id: number; m: string }[]>([]);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [tour, setTour] = useState(false);
 
   const toast = (m: string) => { const id = Math.random(); setToasts((t) => [...t, { id, m }]); setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 3200); };
   useEffect(() => setToast(toast), []);
   useEffect(() => applyTheme(profile?.settings.theme ?? 'dark'), [profile?.settings.theme]);
   useEffect(() => { if (profile) autoSnapshotIfNeeded(profile.id).catch(() => {}); }, [profile?.id]);
+  useEffect(() => { if (profile && takeTourFlag(profile.id)) setTour(true); }, [profile?.id]);
 
   const login = (id: string) => { sessionStorage.setItem('aq-profile', id); setActiveId(id); setPage('dashboard'); };
   const logout = () => { sessionStorage.removeItem('aq-profile'); setActiveId(null); };
@@ -72,9 +75,9 @@ export default function App() {
   const P = { dashboard: Dashboard, learn: Learn, cards: Cards, tutor: Tutor, exam: ExamPage, plan: Plan, materials: Materials, stats: Stats, settings: Settings }[page];
 
   return (
-    <Ctx.Provider value={{ profile, go, arg, logout, toast }}>
+    <Ctx.Provider value={{ profile, go, arg, logout, toast, startTour: () => setTour(true) }}>
       {toaster}
-      <UpdateInfo />
+      {tour ? <Tour type={profile.type} onClose={(ai) => { setTour(false); if (ai) go('settings', 'ki'); }} /> : <UpdateInfo />}
       {/* App-Rahmen in Bildschirmhöhe: Nur der Inhalt scrollt, die Navigation ist ein normaler Teil des Layouts (kein position:fixed → kein „Schweben" auf dem iPhone). */}
       <div className="app-shell flex flex-col overflow-hidden text-slate-800 dark:text-slate-200 md:flex-row">
         <aside className="hidden h-full w-60 shrink-0 flex-col border-r border-slate-200 p-4 dark:border-white/10 md:flex">
@@ -137,7 +140,7 @@ function ProfileGate({ onLogin }: { onLogin: (id: string) => void }) {
   const create = async () => {
     if (!f.name.trim()) return;
     const p = await createProfile({ ...f, pin: f.pin || undefined, courseStart: f.type === 'wfw' ? f.courseStart : undefined, state: f.type === 'abitur' ? f.state : undefined, abiTrack: f.type === 'abitur' ? f.abiTrack : undefined, school: f.type === 'abitur' && f.abiTrack === 'extern-hh' ? f.school : undefined });
-    setCreating(false); onLogin(p.id);
+    markTourForNewProfile(p.id); setCreating(false); onLogin(p.id);
   };
 
   return (
