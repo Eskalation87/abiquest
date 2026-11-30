@@ -21,8 +21,7 @@ test('Profil per langem Drücken löschen ', async ({ page }) => {
 test('Katzenlaut bei Antwort, in den Einstellungen abschaltbar', async ({ page }) => {
   await page.addInitScript(() => {
     (window as unknown as { meows: number }).meows = 0;
-    const orig = AudioContext.prototype.createOscillator;
-    AudioContext.prototype.createOscillator = function () { (window as unknown as { meows: number }).meows++; return orig.call(this); };
+    window.addEventListener('aq-meow', () => { (window as unknown as { meows: number }).meows++; });
   });
   await mockGemini(page, (p) => `Antwort auf ${p.trim()}`);
   await newProfile(page, 'Mia', true);
@@ -33,7 +32,14 @@ test('Katzenlaut bei Antwort, in den Einstellungen abschaltbar', async ({ page }
   await page.getByPlaceholder('Deine Frage …').fill('Was ist eine Zelle?');
   await page.keyboard.press('Enter');
   await expect(page.getByText('Antwort auf Was ist eine Zelle?')).toBeVisible();
-  expect(await meows()).toBeGreaterThan(0);
+  await expect.poll(meows).toBeGreaterThan(0);
+  // Die Aufnahme ist ausgeliefert
+  const dur = await page.evaluate(async () => {
+    const data = await (await fetch('./keet-miau.mp3')).arrayBuffer();
+    return (await new OfflineAudioContext(1, 44100, 44100).decodeAudioData(data)).duration;
+  });
+  expect(dur).toBeGreaterThan(0.5);
+  expect(dur).toBeLessThan(1.2);
 
   await nav(page, 'Einstellungen');
   await page.getByText('👤 Profil').click();
