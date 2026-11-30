@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { mockGemini, nav, newProfile, setGeminiKey } from './helpers';
+import { LATEST } from '../src/changelog';
 
 test('mündliche Englisch-Prüfung: Zielsprache, Spracheingabe, Vorlesen', async ({ page }) => {
   await page.addInitScript(() => {
@@ -71,7 +72,7 @@ test('Update-Fenster erscheint einmal nach einem Update und lässt sich mit ✕ 
   if (await pick0.isVisible()) await pick0.click();
   const dlg = page.getByRole('dialog', { name: 'Neu in ABIQUEST' });
   await expect(dlg).toBeVisible();
-  await expect(dlg.getByText('Sicherheits- und Performance-Updates')).toBeVisible();
+  await expect(dlg.getByText(LATEST.highlights[0])).toBeVisible();
   const box = await dlg.locator('div').first().boundingBox();
   expect(box!.height).toBeLessThan(600); // kurz, ohne Scrollen
   await dlg.getByRole('button', { name: 'Schließen' }).click();

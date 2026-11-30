@@ -20,8 +20,19 @@ describe('Update-Hinweise', () => {
     expect(pendingRelease(false)).toBeNull(); // neu eingerichtet → nur merken
     expect(pendingRelease(true)).toBeNull();
     store.set('aq-seen-release', 'alt');
-    expect(pendingRelease(true)).toBe(LATEST);
+    expect(pendingRelease(true)?.highlights[0]).toBe(LATEST.highlights[0]);
     markSeen();
     expect(pendingRelease(true)).toBeNull();
+  });
+});
+
+describe('Verpasste Updates', () => {
+  it('fasst mehrere verpasste Updates zusammen, höchstens 4 Zeilen', () => {
+    if (RELEASES.length < 2) return;
+    store.set('aq-seen-release', RELEASES[RELEASES.length - 1].id);
+    const r = pendingRelease(true)!;
+    const expected = RELEASES.slice(0, -1).flatMap((x) => x.highlights);
+    expect(r.highlights).toEqual(expected.slice(0, 4));
+    expect(r.highlights.length).toBeLessThanOrEqual(4);
   });
 });

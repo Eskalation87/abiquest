@@ -45,7 +45,15 @@ export function pendingRelease(hasProfiles: boolean): Release | null {
   if (seen === LATEST.id) return null;
   // Neu eingerichtete App: nichts zeigen, nur merken
   if (!hasProfiles) { markSeen(); return null; }
-  return LATEST;
+  // Alle verpassten Updates zusammenfassen (neueste zuerst), höchstens 4 Zeilen
+  const idx = RELEASES.findIndex((r) => r.id === seen);
+  const missed = idx < 0 ? RELEASES : RELEASES.slice(0, idx);
+  const all = missed.flatMap((r) => r.highlights);
+  return {
+    id: LATEST.id, date: LATEST.date,
+    highlights: all.slice(0, 4),
+    minor: missed.some((r) => r.minor) || all.length > 4,
+  };
 }
 
 export function markSeen() { try { localStorage.setItem(KEY, LATEST.id); } catch { /* egal */ } }
