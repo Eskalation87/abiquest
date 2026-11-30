@@ -15,7 +15,7 @@ export const RELEASES: Release[] = [
     id: '2026-11-30-5',
     date: '30.11.2026',
     highlights: [
-      '🎓 Neues Tutorial: kurze Vorführung aller wichtigen Funktionen – jederzeit unter Einstellungen → 🎓 Tutorial',
+      '🎓 Neues Tutorial mit Beispielen – wiederholbar unter Einstellungen → Tutorial',
     ],
     minor: true,
   },
