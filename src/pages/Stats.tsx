@@ -4,6 +4,7 @@ import { getStats } from '../domain/actions';
 import { ACHIEVEMENTS, levelFromXp } from '../domain/xp';
 import { Stat } from '../ui/kit';
 import { useApp } from '../ui/state';
+import { SubjectStrengths, WeakTopics } from '../ui/Weakness';
 
 export default function Stats() {
   const { profile } = useApp();
@@ -41,6 +42,8 @@ export default function Stats() {
           ))}
         </div>
       </section>
+      <WeakTopics />
+      <SubjectStrengths />
       <section className="card">
         <h2 className="h2 mb-3">Trefferquote je Fach</h2>
         <div className="space-y-2">{subjects?.map((sub) => {

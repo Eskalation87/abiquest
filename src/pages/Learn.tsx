@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, uid } from '../db/db';
 import type { Subject, TopicStatus } from '../db/types';
@@ -17,7 +17,10 @@ export default function Learn() {
   const subjects = useLiveQuery(() => db.subjects.where('profileId').equals(pid).sortBy('order'), [pid]);
   const topics = useLiveQuery(() => db.topics.where('profileId').equals(pid).toArray(), [pid]);
   const cards = useLiveQuery(() => db.cards.where('profileId').equals(pid).toArray(), [pid]);
-  const [sel, setSel] = useState<string | undefined>(arg);
+  // arg: „Fach-ID" oder „Fach-ID:Themen-ID" (öffnet das Thema direkt)
+  const [sel, setSel] = useState<string | undefined>(arg?.split(':')[0]);
+  const focusTopic = arg?.split(':')[1];
+  useEffect(() => { if (arg) setSel(arg.split(':')[0]); }, [arg]);
   const [edit, setEdit] = useState<Partial<Subject> | null>(null);
   const subject = subjects?.find((s) => s.id === sel);
 
@@ -28,7 +31,7 @@ export default function Learn() {
     setEdit(null);
   };
 
-  if (subject) return <SubjectDetail subject={subject} onBack={() => setSel(undefined)} onEdit={() => setEdit(subject)} edit={edit} setEdit={setEdit} save={saveSubject} />;
+  if (subject) return <SubjectDetail key={subject.id + (focusTopic ?? '')} subject={subject} focusTopic={focusTopic} onBack={() => setSel(undefined)} onEdit={() => setEdit(subject)} edit={edit} setEdit={setEdit} save={saveSubject} />;
 
   return (
     <div className="space-y-4">
@@ -93,12 +96,12 @@ function SubjectModal({ edit, setEdit, save, abitur }: { edit: Partial<Subject> 
   );
 }
 
-function SubjectDetail({ subject, onBack, onEdit, edit, setEdit, save }: { subject: Subject; onBack: () => void; onEdit: () => void; edit: Partial<Subject> | null; setEdit: (s: Partial<Subject> | null) => void; save: () => void }) {
+function SubjectDetail({ subject, focusTopic, onBack, onEdit, edit, setEdit, save }: { subject: Subject; focusTopic?: string; onBack: () => void; onEdit: () => void; edit: Partial<Subject> | null; setEdit: (s: Partial<Subject> | null) => void; save: () => void }) {
   const { profile, go, toast } = useApp();
   const topics = useLiveQuery(() => db.topics.where('subjectId').equals(subject.id).toArray(), [subject.id]);
   const cards = useLiveQuery(() => db.cards.where('subjectId').equals(subject.id).toArray(), [subject.id]);
   const [name, setName] = useState('');
-  const [openTopic, setOpenTopic] = useState<string | null>(null);
+  const [openTopic, setOpenTopic] = useState<string | null>(focusTopic ?? null);
   const sorted = topics?.slice().sort((a, b) => a.name.localeCompare(b.name, 'de', { numeric: true }));
   const add = async () => {
     const names = name.split(/\r?\n/).map((x) => x.replace(/^\s*[-*\d.)]+\s*/, '').trim()).filter(Boolean);

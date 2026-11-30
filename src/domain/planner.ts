@@ -10,7 +10,7 @@ const diffDays = (a: string, b: string) => Math.round((new Date(b + 'T12:00:00')
  * Abitur: Rückwärtsplanung ab Prüfungsterminen (näher = häufiger), Simulationen in den letzten 4 Wochen.
  * WfW: Vorbereitung vor Kursbeginn, danach begleitende Wiederholung; schwache Themen priorisiert.
  */
-export function buildPlan(profile: Profile, subjects: Subject[], topics: Topic[], weakSubjectIds: string[], opts: { from?: string; horizon?: number; perDay?: number } = {}): PlanItem[] {
+export function buildPlan(profile: Profile, subjects: Subject[], topics: Topic[], weakSubjectIds: string[], opts: { from?: string; horizon?: number; perDay?: number; weakTopicIds?: string[] } = {}): PlanItem[] {
   const from = opts.from ?? todayISO();
   const horizon = opts.horizon ?? 28;
   const perDay = opts.perDay ?? 2;
@@ -45,7 +45,10 @@ export function buildPlan(profile: Profile, subjects: Subject[], topics: Topic[]
       .slice(0, perDay);
     for (const { s } of ranked) {
       counters.set(s.id, (counters.get(s.id) ?? 0) + 1);
-      const sTopics = topics.filter((t) => t.subjectId === s.id && t.status !== 'verstanden');
+      // Schwache Themen zuerst, auch wenn sie schon als „verstanden" markiert waren
+      const weakIds = opts.weakTopicIds ?? [];
+      const sTopics = topics.filter((t) => t.subjectId === s.id && (t.status !== 'verstanden' || weakIds.includes(t.id)))
+        .sort((a, b) => Number(weakIds.includes(b.id)) - Number(weakIds.includes(a.id)) || a.name.localeCompare(b.name, 'de', { numeric: true }));
       const ti = topicIdx.get(s.id) ?? 0;
       const topic = sTopics.length ? sTopics[ti % sTopics.length] : undefined;
       topicIdx.set(s.id, ti + 1);
@@ -56,6 +59,7 @@ export function buildPlan(profile: Profile, subjects: Subject[], topics: Topic[]
         kind === 'simulation' ? `Prüfungssimulation ${s.name}` :
         kind === 'wiederholen' ? `Fällige Karten ${s.name} wiederholen (Active Recall)` :
         kind === 'vorbereitung' ? `Vorbereitung: ${topic?.name ?? s.name} – Grundbegriffe` :
+        topic && (opts.weakTopicIds ?? []).includes(topic.id) ? `Schwachstelle üben: ${topic.name} (Quiz + Lernzettel)` :
         `${topic?.name ?? s.name} lernen + 10 Karten erstellen`;
       items.push({ id: uid(), profileId: profile.id, date: day, subjectId: s.id, title, kind, done: false });
     }

@@ -9,6 +9,7 @@ import { formatSources, materialsFor, retrieve, sourceSummary } from '../domain/
 import { useAI } from '../ui/useAI';
 import { useAIStatus } from '../ui/useAIStatus';
 import { useApp } from '../ui/state';
+import { loadStrengths } from '../domain/weakness';
 
 export default function Tutor() {
   const { profile, arg } = useApp();
@@ -52,7 +53,9 @@ export default function Tutor() {
     const pool = scope === 'none' ? [] : scope ? (materials ?? []).filter((m) => m.id === scope && m.text) : materialsFor(materials ?? [], sid);
     const query = [...c.messages.filter((m) => m.role === 'user').slice(-3).map((m) => m.content), subject?.name ?? ''].join(' ');
     const found = pool.length ? retrieve(pool, query) : null;
-    const system = tutorSystemPrompt({ profile, subject, topics, weakCards, sources: found?.chunks.length ? formatSources(found.chunks) : undefined, sourcesComplete: found?.complete });
+    const st = await loadStrengths(pid);
+    const weakTopics = st.weakTopics.filter((t) => !sid || t.subjectId === sid).slice(0, 5).map((t) => t.name);
+    const system = tutorSystemPrompt({ profile, subject, topics, weakCards, weakTopics, sources: found?.chunks.length ? formatSources(found.chunks) : undefined, sourcesComplete: found?.complete });
     const r = await run([{ role: 'system', content: system }, ...c.messages.slice(-20).map((m) => ({ role: m.role, content: m.content }))], 'explain');
     if (r) {
       c = { ...c, messages: [...c.messages, { role: 'assistant', content: r.text, at: Date.now(), provider: r.provider, sources: found ? sourceSummary(found.chunks) : [] }], updatedAt: Date.now() };

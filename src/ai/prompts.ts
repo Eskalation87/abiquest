@@ -3,6 +3,8 @@ import { AFB, HH_EXTERN_INFO, WFW_EXAM_INFO, WFW_PRACTICE_CONTEXT } from '../dom
 
 export interface TutorContext {
   profile: Profile; subject?: Subject; topics?: Topic[]; weakCards?: Card[];
+  /** Themen mit geringer Sicherheit (Schwächen-Analyse) */
+  weakTopics?: string[];
   /** Formatierte Auszüge aus den eigenen Unterlagen (formatSources) */
   sources?: string;
   /** true = Unterlagen vollständig, false = nur passende Auszüge */
@@ -54,6 +56,7 @@ export function tutorSystemPrompt(c: TutorContext) {
     const open = c.topics?.filter((t) => t.status !== 'verstanden').map((t) => t.name);
     if (open?.length) base.push(`Offene Themen: ${open.join(', ')}.`);
   }
+  if (c.weakTopics?.length) base.push(`Schwache Themen laut Lernstand: ${c.weakTopics.join('; ')}. Wenn es passt, gezielt dort nachhaken und anders erklären als bisher.`);
   if (c.weakCards?.length) base.push(`Bekannte Schwächen (oft falsch beantwortet): ${c.weakCards.map((w) => `„${w.front}“`).join('; ')}.`);
   if (c.sources) base.push(groundingBlock(p.name, c.sources, !!c.sourcesComplete));
   else base.push('Für diese Frage liegen keine eigenen Unterlagen vor. Antworte aus Allgemeinwissen und weise am Ende kurz darauf hin, dass die Antwort nicht aus den Unterlagen stammt.');

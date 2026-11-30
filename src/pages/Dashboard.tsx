@@ -6,6 +6,7 @@ import { computeStreak, levelFromXp, levelTitle } from '../domain/xp';
 import { Bar, daysUntil, fmtDate, Stat } from '../ui/kit';
 import FocusTimer from '../ui/FocusTimer';
 import { useApp } from '../ui/state';
+import { WeakTopics } from '../ui/Weakness';
 
 export default function Dashboard() {
   const { profile, go } = useApp();
@@ -86,6 +87,8 @@ export default function Dashboard() {
           ) : <p className="muted">Noch kein Plan. <button className="text-violet-500" onClick={() => go('plan')}>Jetzt erstellen</button></p>}
         </section>
       </div>
+
+      <WeakTopics compact />
 
       <section className="card">
         <div className="mb-3 flex items-center justify-between"><h2 className="h2">{profile.type === 'wfw' ? 'Handlungsbereiche' : 'Prüfungsfächer'}</h2><button className="text-sm text-violet-500" onClick={() => go('learn')}>Alle →</button></div>

@@ -4,6 +4,7 @@ import { db, todayISO, uid } from '../db/db';
 import { buildPlan } from '../domain/planner';
 import { Empty, fmtDate } from '../ui/kit';
 import { useApp } from '../ui/state';
+import { loadStrengths } from '../domain/weakness';
 
 export default function Plan() {
   const { profile, toast } = useApp();
@@ -19,8 +20,14 @@ export default function Plan() {
       db.subjects.where('profileId').equals(pid).toArray(), db.topics.where('profileId').equals(pid).toArray(), db.cards.where('profileId').equals(pid).toArray()]);
     const lapses = new Map<string, number>();
     for (const c of cards) lapses.set(c.subjectId, (lapses.get(c.subjectId) ?? 0) + c.lapses);
-    const weak = [...lapses.entries()].sort((a, b) => b[1] - a[1]).slice(0, 2).filter(([, n]) => n > 0).map(([id]) => id);
-    const plan = buildPlan(profile, subs, topics, weak, { perDay, horizon });
+    // Schwächen-Analyse (Karten, Quiz, Prüfungen) hat Vorrang; sonst Fächer mit den meisten Fehlern
+    const st = await loadStrengths(pid);
+    const weak = st.weakSubjects.length
+      ? st.weakSubjects.slice(0, 3).map((s) => s.subjectId)
+      : [...lapses.entries()].sort((a, b) => b[1] - a[1]).slice(0, 2).filter(([, n]) => n > 0).map(([id]) => id);
+    const weakTopicIds = st.weakTopics.map((t) => t.topicId);
+    for (const t of st.weakTopics) if (!weak.includes(t.subjectId) && weak.length < 4) weak.push(t.subjectId);
+    const plan = buildPlan(profile, subs, topics, weak, { perDay, horizon, weakTopicIds });
     await db.transaction('rw', db.plans, async () => {
       const t = todayISO();
       await db.plans.where('profileId').equals(pid).filter((p) => p.date >= t && !p.done).delete();
