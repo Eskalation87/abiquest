@@ -12,6 +12,7 @@ import { useApp } from '../ui/state';
 import { loadStrengths } from '../domain/weakness';
 import { langFor, MicButton, SpeakButton } from '../ui/speech';
 import { catSound, KeetAvatar, TUTOR_NAME } from '../ui/Keet';
+import { playMeow } from '../ui/meow';
 
 export default function Tutor() {
   const { profile, arg } = useApp();
@@ -60,7 +61,9 @@ export default function Tutor() {
     const system = tutorSystemPrompt({ profile, subject, topics, weakCards, weakTopics, sources: found?.chunks.length ? formatSources(found.chunks) : undefined, sourcesComplete: found?.complete });
     const r = await run([{ role: 'system', content: system }, ...c.messages.slice(-20).map((m) => ({ role: m.role, content: m.content }))], 'explain');
     if (r) {
-      c = { ...c, messages: [...c.messages, { role: 'assistant', content: r.text, at: Date.now(), provider: r.provider, sources: found ? sourceSummary(found.chunks) : [] }], updatedAt: Date.now() };
+      const at = Date.now();
+      if (profile.settings.catSounds !== false) playMeow(catSound(at));
+      c = { ...c, messages: [...c.messages, { role: 'assistant', content: r.text, at, provider: r.provider, sources: found ? sourceSummary(found.chunks) : [] }], updatedAt: Date.now() };
       await db.chats.put(c);
     }
     checkAchievements(pid);

@@ -12,6 +12,15 @@ export interface Release { id: string; date: string; highlights: string[]; minor
 
 export const RELEASES: Release[] = [
   {
+    id: '2026-11-30-6',
+    date: '30.11.2026',
+    highlights: [
+      '🐱 Prof. Dr. Keet miaut hörbar – abschaltbar unter Einstellungen → Profil',
+      '🗑️ Profile lassen sich per langem Drücken löschen',
+    ],
+    minor: true,
+  },
+  {
     id: '2026-11-30-5',
     date: '30.11.2026',
     highlights: [

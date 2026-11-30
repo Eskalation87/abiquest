@@ -8,7 +8,7 @@ export interface Profile {
   pinHash?: string;
   pinSalt?: string;
   createdAt: number;
-  settings: { dailyGoalMin: number; theme: 'dark' | 'light' | 'system' };
+  settings: { dailyGoalMin: number; theme: 'dark' | 'light' | 'system'; /** Katzenlaute von Prof. Dr. Keet (Standard: an) */ catSounds?: boolean };
   /** WfW: Weiterbildungsbeginn; Abitur: Bundesland */
   courseStart?: string;
   state?: string;

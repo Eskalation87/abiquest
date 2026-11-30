@@ -3,7 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from './db/db';
 import type { Profile } from './db/types';
 import { createProfile, verifyPin } from './domain/profiles';
-import { autoSnapshotIfNeeded } from './domain/backup';
+import { autoSnapshotIfNeeded, deleteProfile } from './domain/backup';
 import { setToast } from './domain/actions';
 import { BUNDESLAENDER } from './domain/curriculum';
 import { Ctx, type Page } from './ui/state';
@@ -132,6 +132,23 @@ function ProfileGate({ onLogin }: { onLogin: (id: string) => void }) {
   const [pin, setPin] = useState('');
   const [err, setErr] = useState('');
   const [creating, setCreating] = useState(false);
+  const [delFor, setDelFor] = useState<Profile | null>(null);
+  const [delPin, setDelPin] = useState('');
+  const [delErr, setDelErr] = useState('');
+  const press = useRef<{ timer?: number; long?: boolean; x?: number; y?: number }>({});
+  const askDelete = (p: Profile) => { setDelFor(p); setDelPin(''); setDelErr(''); navigator.vibrate?.(30); };
+  const startPress = (p: Profile, e: React.PointerEvent) => {
+    press.current = { long: false, x: e.clientX, y: e.clientY, timer: window.setTimeout(() => { press.current.long = true; askDelete(p); }, 600) };
+  };
+  const cancelPress = () => clearTimeout(press.current.timer);
+  const movePress = (e: React.PointerEvent) => { if (Math.abs(e.clientX - (press.current.x ?? 0)) + Math.abs(e.clientY - (press.current.y ?? 0)) > 12) cancelPress(); };
+  const confirmDelete = async () => {
+    if (!delFor) return;
+    if (delFor.pinHash && !(await verifyPin(delFor, delPin))) { setDelErr('Falsche PIN'); return; }
+    await deleteProfile(delFor.id);
+    if (sessionStorage.getItem('aq-profile') === delFor.id) sessionStorage.removeItem('aq-profile');
+    setDelFor(null);
+  };
   const [f, setF] = useState({ name: '', type: 'wfw' as Profile['type'], color: COLORS[0], pin: '', courseStart: '2027-03-01', state: 'Hamburg', abiTrack: 'extern-hh' as Profile['abiTrack'], school: 'ILS' });
   useEffect(() => applyTheme('dark'), []);
 
@@ -149,19 +166,34 @@ function ProfileGate({ onLogin }: { onLogin: (id: string) => void }) {
       <p className="mt-2 text-sm text-slate-400">Wer lernt heute?</p>
       <div className="mt-8 grid w-full max-w-lg gap-3 sm:grid-cols-2">
         {profiles?.map((p) => (
-          <button key={p.id} onClick={() => choose(p)} className="card flex items-center gap-3 text-left transition hover:ring-2 hover:ring-violet-500">
+          <button key={p.id} onClick={() => { if (!press.current.long) choose(p); press.current.long = false; }}
+            onPointerDown={(e) => startPress(p, e)} onPointerUp={cancelPress} onPointerLeave={cancelPress} onPointerCancel={cancelPress} onPointerMove={movePress}
+            onContextMenu={(e) => { e.preventDefault(); cancelPress(); if (!press.current.long) { press.current.long = true; askDelete(p); } }}
+            style={{ WebkitTouchCallout: 'none' }}
+            className="card flex select-none items-center gap-3 text-left transition hover:ring-2 hover:ring-violet-500">
             <span className="grid h-12 w-12 place-items-center rounded-2xl text-xl font-bold text-white" style={{ background: p.color }}>{p.name[0]}</span>
             <span><b className="text-white">{p.name}</b><br /><span className="text-xs text-slate-400">{p.type === 'wfw' ? 'Wirtschaftsfachwirt IHK' : 'Abitur'} {p.pinHash ? '· 🔒' : ''}</span></span>
           </button>
         ))}
         <button onClick={() => setCreating(true)} className="card flex items-center justify-center gap-2 border-dashed text-sm font-semibold text-violet-300 hover:ring-2 hover:ring-violet-500">＋ Neues Profil</button>
       </div>
+      {!!profiles?.length && <p className="mt-3 text-center text-xs text-slate-500">Profil lange gedrückt halten, um es zu löschen.</p>}
       <p className="mt-8 max-w-md text-center text-xs text-slate-500">Alle Daten bleiben lokal auf diesem Gerät (IndexedDB). Sicherungen unter Einstellungen → Backup.</p>
 
       <Modal open={!!pinFor} onClose={() => setPinFor(null)} title={`PIN für ${pinFor?.name}`}>
         <input className="input text-center text-2xl tracking-[.5em]" type="password" inputMode="numeric" autoFocus value={pin} onChange={(e) => setPin(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && submitPin()} />
         {err && <p className="mt-2 text-sm text-red-400">{err}</p>}
         <button className="btn-primary mt-4 w-full" onClick={submitPin}>Entsperren</button>
+      </Modal>
+
+      <Modal open={!!delFor} onClose={() => setDelFor(null)} title={`Profil „${delFor?.name}" löschen?`}>
+        <p className="text-sm">Alle Karteikarten, Unterlagen, Chats, Lernpläne und Erfolge dieses Profils werden <b>auf diesem Gerät endgültig gelöscht</b>. Das lässt sich nicht rückgängig machen – vorher ggf. unter Einstellungen → Backup sichern.</p>
+        {delFor?.pinHash && <><label className="label mt-3">PIN des Profils</label><input className="input text-center text-2xl tracking-[.5em]" type="password" inputMode="numeric" value={delPin} onChange={(e) => setDelPin(e.target.value)} /></>}
+        {delErr && <p className="mt-2 text-sm text-red-400">{delErr}</p>}
+        <div className="mt-4 flex gap-2">
+          <button className="btn-ghost flex-1" onClick={() => setDelFor(null)}>Abbrechen</button>
+          <button className="btn flex-1 bg-red-600 text-white" onClick={confirmDelete}>Endgültig löschen</button>
+        </div>
       </Modal>
 
       <Modal open={creating} onClose={() => setCreating(false)} title="Neues Lernprofil">

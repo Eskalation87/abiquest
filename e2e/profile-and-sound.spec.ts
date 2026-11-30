@@ -1,0 +1,51 @@
+import { expect, test } from '@playwright/test';
+import { mockGemini, nav, newProfile, setGeminiKey } from './helpers';
+
+test('Profil per langem Drücken löschen ', async ({ page }) => {
+  await newProfile(page, 'Versehen');
+  await page.locator('button[title="Profil wechseln"]:visible').first().click();
+  const card = page.locator('button', { hasText: 'Versehen' });
+  await expect(card).toBeVisible();
+  const box = (await card.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down(); await page.waitForTimeout(900); await page.mouse.up();
+  await expect(page.getByText('Profil „Versehen" löschen?')).toBeVisible();
+  await page.getByText('Abbrechen').click();
+  await expect(card).toBeVisible();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down(); await page.waitForTimeout(900); await page.mouse.up();
+  await page.getByText('Endgültig löschen').click();
+  await expect(card).toHaveCount(0);
+});
+
+test('Katzenlaut bei Antwort, in den Einstellungen abschaltbar', async ({ page }) => {
+  await page.addInitScript(() => {
+    (window as unknown as { meows: number }).meows = 0;
+    const orig = AudioContext.prototype.createOscillator;
+    AudioContext.prototype.createOscillator = function () { (window as unknown as { meows: number }).meows++; return orig.call(this); };
+  });
+  await mockGemini(page, (p) => `Antwort auf ${p.trim()}`);
+  await newProfile(page, 'Mia', true);
+  await setGeminiKey(page);
+  const meows = () => page.evaluate(() => (window as unknown as { meows: number }).meows);
+
+  await nav(page, 'Tutor');
+  await page.getByPlaceholder('Deine Frage …').fill('Was ist eine Zelle?');
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Antwort auf Was ist eine Zelle?')).toBeVisible();
+  expect(await meows()).toBeGreaterThan(0);
+
+  await nav(page, 'Einstellungen');
+  await page.getByText('👤 Profil').click();
+  const sw = page.getByRole('switch', { name: 'Katzenlaute' });
+  await expect(sw).toHaveAttribute('aria-checked', 'true');
+  await sw.click();
+  await expect(sw).toHaveAttribute('aria-checked', 'false');
+
+  const before = await meows();
+  await nav(page, 'Tutor');
+  await page.getByPlaceholder('Deine Frage …').fill('Und ein Zellkern?');
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Antwort auf Und ein Zellkern?')).toBeVisible();
+  expect(await meows()).toBe(before);
+});

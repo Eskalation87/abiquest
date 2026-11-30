@@ -10,6 +10,8 @@ import { buildReport } from '../domain/report';
 import { BUNDESLAENDER } from '../domain/curriculum';
 import { copy } from '../ui/kit';
 import { useApp } from '../ui/state';
+import { playMeow } from '../ui/meow';
+import { CAT_SOUNDS } from '../ui/Keet';
 import { useAIStatus } from '../ui/useAIStatus';
 
 export default function Settings() {
@@ -33,6 +35,16 @@ function ProfileSettings() {
     <section className="card space-y-4">
       <div><label className="label">Name</label><input className="input" defaultValue={profile.name} onBlur={(e) => e.target.value.trim() && up({ name: e.target.value.trim() })} /></div>
       <div><label className="label">Design</label><div className="flex gap-2">{(['dark', 'light', 'system'] as const).map((t) => <button key={t} onClick={() => up({ settings: { ...profile.settings, theme: t } })} className={`btn ${profile.settings.theme === t ? 'bg-violet-600 text-white' : 'btn-ghost'}`}>{t === 'dark' ? '🌙 Dunkel' : t === 'light' ? '☀️ Hell' : '🖥 System'}</button>)}</div></div>
+      <div className="flex items-center justify-between gap-3">
+        <div><span className="label !mb-0">🐱 Katzenlaute von Prof. Dr. Keet</span><p className="muted text-xs">Kurzes Miauen, wenn eine Antwort kommt. Bei aktivem Stumm-Schalter bleibt das iPhone still.</p></div>
+        <div className="flex shrink-0 items-center gap-2">
+          {profile.settings.catSounds !== false && <button className="btn-ghost !px-3 text-xs" aria-label="Probehören" onClick={() => playMeow(CAT_SOUNDS[Math.floor(Math.random() * CAT_SOUNDS.length)])}>▶︎</button>}
+          <button role="switch" aria-checked={profile.settings.catSounds !== false} aria-label="Katzenlaute" onClick={() => up({ settings: { ...profile.settings, catSounds: profile.settings.catSounds === false } })}
+            className={`relative h-7 w-12 rounded-full transition ${profile.settings.catSounds !== false ? 'bg-violet-600' : 'bg-slate-300 dark:bg-white/15'}`}>
+            <span className={`absolute top-1 h-5 w-5 rounded-full bg-white transition-all ${profile.settings.catSounds !== false ? 'left-6' : 'left-1'}`} />
+          </button>
+        </div>
+      </div>
       <div><label className="label">Tagesziel (Minuten)</label><input className="input" type="number" defaultValue={profile.settings.dailyGoalMin} onBlur={(e) => up({ settings: { ...profile.settings, dailyGoalMin: +e.target.value || 30 } })} /></div>
       {profile.type === 'wfw'
         ? <div><label className="label">Weiterbildungsbeginn</label><input className="input" type="date" defaultValue={profile.courseStart} onBlur={(e) => up({ courseStart: e.target.value })} /></div>
