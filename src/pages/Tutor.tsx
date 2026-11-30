@@ -11,6 +11,7 @@ import { useAIStatus } from '../ui/useAIStatus';
 import { useApp } from '../ui/state';
 import { loadStrengths } from '../domain/weakness';
 import { langFor, MicButton, SpeakButton } from '../ui/speech';
+import { KeetAvatar, TUTOR_NAME } from '../ui/Keet';
 
 export default function Tutor() {
   const { profile, arg } = useApp();
@@ -69,7 +70,7 @@ export default function Tutor() {
     <div className="flex h-[calc(100dvh-9.5rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] flex-col md:h-[calc(100dvh-4rem)]">
       {ui}
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <h1 className="h1 mr-auto">KI-Tutor</h1>
+        <h1 className="h1 mr-auto flex items-center gap-2"><KeetAvatar size={36} /> {TUTOR_NAME}</h1>
         <button className="btn-ghost text-xs" onClick={() => setShowList(!showList)}>🗂 Verläufe</button>
         <button className="btn-ghost text-xs" onClick={() => { setChatId(null); setInput(''); }}>＋ Neu</button>
       </div>
@@ -96,20 +97,23 @@ export default function Tutor() {
         const scope = chat ? chat.materialScope ?? '' : materialId;
         const n = scope === 'none' ? 0 : scope ? 1 : materialsFor(materials ?? [], (chat?.subjectId ?? subjectId) || undefined).length;
         return scope === 'none'
-          ? <p className="muted mb-2 text-xs">🚫 Ohne Unterlagen – der Tutor antwortet aus Allgemeinwissen.</p>
+          ? <p className="muted mb-2 text-xs">🚫 Ohne Unterlagen – {TUTOR_NAME} antwortet aus Allgemeinwissen.</p>
           : n ? <p className="mb-2 text-xs text-emerald-600 dark:text-emerald-400">📚 Antworten stützen sich auf {n === 1 ? '1 Dokument' : `${n} Dokumente`} aus deinen Unterlagen.</p>
-            : <p className="mb-2 rounded-xl bg-amber-500/10 p-2 text-xs text-amber-600 dark:text-amber-400">Für {(chat?.subjectId ?? subjectId) ? 'dieses Fach' : 'dieses Profil'} gibt es noch keine Unterlagen mit Text. Lade sie unter 📎 Materialien hoch – bis dahin antwortet der Tutor aus Allgemeinwissen.</p>;
+            : <p className="mb-2 rounded-xl bg-amber-500/10 p-2 text-xs text-amber-600 dark:text-amber-400">Für {(chat?.subjectId ?? subjectId) ? 'dieses Fach' : 'dieses Profil'} gibt es noch keine Unterlagen mit Text. Lade sie unter 📎 Materialien hoch – bis dahin antwortet {TUTOR_NAME} aus Allgemeinwissen.</p>;
       })()}
       <div className="flex-1 space-y-3 overflow-y-auto rounded-2xl bg-slate-100/60 p-3 dark:bg-white/[0.02]">
         {!chat?.messages.length && (
           <div className="py-8 text-center">
-            <div className="text-4xl">🧑‍🏫</div>
-            <p className="muted mx-auto mt-2 max-w-sm">Frag mich alles – ich erkläre Schritt für Schritt, mit Beispielen{profile.type === 'wfw' ? ' aus Spedition und Luftfracht' : ''}, und frage dich danach ab.</p>
+            <KeetAvatar size={88} className="mx-auto" />
+            <div className="mt-2 font-semibold">{TUTOR_NAME}</div>
+            <p className="muted mx-auto mt-1 max-w-sm">Frag mich alles – ich erkläre Schritt für Schritt, mit Beispielen{profile.type === 'wfw' ? ' aus Spedition und Luftfracht' : ''}, und frage dich danach ab.</p>
           </div>
         )}
         {chat?.messages.map((m, i) => (
-          <div key={i} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+          <div key={i} className={`flex items-end gap-2 ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+            {m.role === 'assistant' && <KeetAvatar size={30} className="mb-1" />}
             <div className={`max-w-[85%] rounded-2xl px-4 py-2 ${m.role === 'user' ? 'bg-violet-600 text-white' : 'bg-white dark:bg-white/10'}`}>
+              {m.role === 'assistant' && <div className="mb-1 text-xs font-semibold text-violet-500">{TUTOR_NAME}</div>}
               {m.role === 'assistant' ? <Md text={m.content} /> : <div className="whitespace-pre-wrap text-sm">{m.content}</div>}
               {m.role === 'assistant' && m.sources && (m.sources.length
                 ? <div className="mt-2 border-t border-slate-200 pt-1 text-[11px] opacity-70 dark:border-white/10">📎 Quellen: {m.sources.join(' · ')}</div>
@@ -118,7 +122,7 @@ export default function Tutor() {
             </div>
           </div>
         ))}
-        {busy && <div className="muted animate-pulse text-sm">Tutor denkt nach …{aiStatus && <span className="ml-1 text-xs">({aiStatus})</span>}</div>}
+        {busy && <div className="muted flex animate-pulse items-center gap-2 text-sm"><KeetAvatar size={30} />{TUTOR_NAME} denkt nach …{aiStatus && <span className="ml-1 text-xs">({aiStatus})</span>}</div>}
         <div ref={endRef} />
       </div>
       <div className="mt-2 flex gap-2 overflow-x-auto pb-1">

@@ -33,7 +33,7 @@ export function groundingBlock(name: string, sources: string, complete: boolean)
 export function tutorSystemPrompt(c: TutorContext) {
   const p = c.profile;
   const base = [
-    `Du bist der persönliche KI-Tutor von ${p.name} in der Lernplattform ABIQUEST.`,
+    `Du bist Prof. Dr. Keet, der persönliche KI-Tutor von ${p.name} in der Lernplattform ABIQUEST. Stellst du dich vor, dann mit diesem Namen.`,
     'Stil: freundlich, geduldig, locker – kein steifer Lehrer. Antworte auf Deutsch.',
     'Erkläre komplexe Inhalte einfach und schrittweise, erkläre Fachbegriffe, nutze Praxisbeispiele.',
     'Halte Antworten so kurz wie möglich und so lang wie nötig. Prüfe Verständnis mit einer kurzen Rückfrage am Ende.',
