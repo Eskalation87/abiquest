@@ -109,13 +109,13 @@ Hinweis: „Personalmanagement“ und „Projektmanagement“ sind keine eigenen
 | 1 | Architektur, Datenmodell | ✅ fertig |
 | 2 | Profile, PIN, getrennte Bereiche | ✅ fertig |
 | 3 | Dashboard, Navigation, Dark/Light, responsive | ✅ fertig |
-| 4 | Tutor (Chat, Kontext, Verlauf), Karteikarten mit SRS | ✅ fertig (Basis) |
-| 5 | Multi-KI: External, Ollama, Proxy (Claude/OpenAI/Gemini/kompatibel) | ✅ fertig (Basis), Kostenanzeige nur als Token-Log |
+| 4 | Tutor (Chat, Unterlagen mit Quellen, Verlauf, Sprache), Karteikarten mit SRS aus Unterlagen | ✅ fertig |
+| 5 | Multi-KI: External, Ollama, direkt (Gemini/Claude/OpenAI/kompatibel, verschlüsselt), Proxy lokal oder Cloudflare, Kosten in € | ✅ fertig |
 | 6 | WfW-Modul: offizielle Struktur, Themen, Praxisbezug Spedition/Luftfracht; Lernzettel, Quiz, Übungsaufgaben je Thema aus eigenen Unterlagen | ✅ fertig (Inhalte entstehen aus den eigenen Unterlagen) |
-| 7 | Abitur-Modul: Hamburger Externenprüfung (ILS), 8 Fächer, schriftlich/mündlich + eA frei einstellbar mit Regelprüfung, gemeinsame Termine (optional, änderbar), Themen per Liste aus Studienheften | ✅ fertig (Basis); fachspezifische Themenlisten folgen |
-| 8 | Gamification, Quests, Achievements, Lernplan | ✅ fertig (Basis) |
+| 7 | Abitur-Modul: Hamburger Externenprüfung (ILS), 8 Fächer, eA frei einstellbar, Termine änderbar, Themen automatisch aus Inhaltsverzeichnissen, mündliche Prüfung mit Sprachtraining (Fremdsprachen in Zielsprache) | ✅ fertig |
+| 8 | Gamification, Quests, Achievements, Lernplan mit Schwächen-Analyse | ✅ fertig |
 | 9 | Speicherung, Export/Import, Snapshots, Lernstandsbericht | ✅ fertig |
-| 10 | Tests | 🟡 20 Unit-Tests (SRS, XP, Backup, Externen-Regeln); UI-Klicktests manuell |
+| 10 | Tests | ✅ 68 Unit-Tests (Vitest) + 5 Browser-Tests (Playwright, iPhone-Größe, KI nachgebildet) – laufen bei jedem Push vor dem Deploy |
 
 ### Noch offen (nächste Iterationen)
 - DOCX-/PPTX-Textextraktion; bessere Handschrifterkennung
@@ -165,3 +165,16 @@ Alle KI-Funktionen stützen sich auf die hochgeladenen Unterlagen (`src/domain/r
 - **Schlüssel-Ablage** (`src/ai/secrets.ts`): AES-GCM, Geräteschlüssel als nicht exportierbarer `CryptoKey` in IndexedDB; ältere Klartext-Schlüssel werden beim Öffnen der Einstellungen verschlüsselt.
 - **Kosten**: Nutzung des laufenden Monats je Anbieter (Anfragen, Tokens ein/aus), Preise je 1 Mio. Tokens selbst eintragbar → Euro-Schätzung; Gemini Free = 0 €.
 - **Cloudflare-Worker** (`server/cloudflare-worker.js`): gleiche Schnittstelle wie der lokale Proxy, Schutz über `ACCESS_TOKEN` (Header `x-abiquest-token`) und `ALLOWED_ORIGINS`.
+
+## 13. Tests
+
+- `npm test` – Unit-Tests (Vitest): SRS, XP/Anti-Farming, Backup, Externen-Regeln, Retrieval/Heft-Bereinigung, Inhaltsverzeichnis, Fach-Erkennung, Schwächen-Analyse, Gemini (Modellwahl, Überlastung, Zeitlimit, Schema), direkte Anbieter, Verschlüsselung, Word/PowerPoint, Cloudflare-Worker.
+- `npm run test:e2e` – Browser-Tests (Playwright, iPhone 13): Heft hochladen → Fach/Themen → Lernzettel/Quiz/Karten; Word/PowerPoint; mündliche Englisch-Prüfung mit Spracheingabe/Vorlesen; Navigation beim Scrollen; verschlüsselter Claude-Schlüssel. Test-Unterlagen in `e2e/fixtures` sind selbst erstellt (keine fremden Inhalte). Lokal mit eigenem Chrome: `CHROME_PATH=/usr/bin/google-chrome npm run test:e2e`.
+- GitHub Actions führt beides vor jedem Deploy aus; schlägt ein Test fehl, bleibt die bisherige Version online.
+
+## 14. Offen / bewusst nicht umgesetzt
+
+- Synchronisation zwischen Geräten (Daten bleiben pro Gerät; Übertragung per Sicherung).
+- Echte Verschlüsselung der Lerndaten per PIN (PIN trennt die Profile nur im Alltag).
+- Kalender-Abgleich der Unterrichtstermine (Termine werden im Lernplan eingetragen).
+- Feste Lernskripte/Aufgabensammlungen ohne eigene Unterlagen – bewusst nicht, um keine Prüfungsinhalte zu erfinden; Inhalte entstehen aus den hochgeladenen Unterlagen.

@@ -21,6 +21,17 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      - name: Browser-Tests (wichtigste Abläufe, iPhone-Größe)
+        run: |
+          npx playwright install --with-deps chromium
+          npx playwright test
+      - name: Testbericht bei Fehlern sichern
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-ergebnisse
+          path: test-results
+          retention-days: 7
       - name: App-Icons erzeugen
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq librsvg2-bin

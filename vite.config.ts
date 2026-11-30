@@ -10,5 +10,5 @@ export default defineConfig(({ mode }) => ({
   define: { __BUILD__: JSON.stringify(`${BUILD} · ${new Date().toISOString().slice(0, 16).replace('T', ' ')}`) },
   plugins: [react(), ...(mode === 'single' ? [viteSingleFile()] : [])],
   build: mode === 'single' ? { outDir: 'dist-single', copyPublicDir: false } : {},
-  test: { environment: 'node', setupFiles: ['./src/test-setup.ts'] },
+  test: { environment: 'node', setupFiles: ['./src/test-setup.ts'], exclude: ['e2e/**', 'node_modules/**', 'dist/**'] },
 }));

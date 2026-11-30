@@ -11,7 +11,8 @@
     "build:single": "vite build --mode single",
     "preview": "vite preview",
     "test": "vitest run",
-    "proxy": "node server/proxy.mjs"
+    "proxy": "node server/proxy.mjs",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "dexie": "^4.4.7",
@@ -23,6 +24,7 @@
     "tesseract.js": "^5.1.1"
   },
   "devDependencies": {
+    "@playwright/test": "^1.63.0",
     "@tesseract.js-data/deu": "^1.0.0",
     "@types/node": "^22.20.7",
     "@types/react": "^18.3.32",

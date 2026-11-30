@@ -3,3 +3,5 @@ dist
 dist-single
 server/.env
 public/ocr
+test-results/
+playwright-report/
