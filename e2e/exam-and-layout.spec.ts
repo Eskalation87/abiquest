@@ -61,3 +61,25 @@ test('Claude-Schlüssel wird verschlüsselt gespeichert und getestet', async ({ 
   expect(stored.startsWith('enc:')).toBe(true);
   expect(stored).not.toContain('sk-ant');
 });
+
+test('Update-Fenster erscheint einmal nach einem Update und lässt sich mit ✕ schließen', async ({ page }) => {
+  await newProfile(page, 'Martin');
+  await expect(page.getByRole('dialog', { name: 'Neu in ABIQUEST' })).toHaveCount(0); // neue Einrichtung: kein Fenster
+  await page.evaluate(() => localStorage.setItem('aq-seen-release', 'alte-version'));
+  await page.reload();
+  const pick0 = page.getByRole('button', { name: /Martin/ }).first();
+  if (await pick0.isVisible()) await pick0.click();
+  const dlg = page.getByRole('dialog', { name: 'Neu in ABIQUEST' });
+  await expect(dlg).toBeVisible();
+  await expect(dlg.getByText('Sicherheits- und Performance-Updates')).toBeVisible();
+  const box = await dlg.locator('div').first().boundingBox();
+  expect(box!.height).toBeLessThan(600); // kurz, ohne Scrollen
+  await dlg.getByRole('button', { name: 'Schließen' }).click();
+  await expect(dlg).toHaveCount(0);
+  await page.reload();
+  // Nach dem Neuladen ist das Profil evtl. noch angemeldet – sonst auswählen
+  const pick = page.getByRole('button', { name: /Martin/ }).first();
+  if (!(await page.locator('nav.grid').isVisible()) && (await pick.isVisible())) await pick.click();
+  await expect(page.locator('nav.grid')).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'Neu in ABIQUEST' })).toHaveCount(0);
+});

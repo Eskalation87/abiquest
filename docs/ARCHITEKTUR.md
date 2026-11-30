@@ -178,3 +178,8 @@ Alle KI-Funktionen stützen sich auf die hochgeladenen Unterlagen (`src/domain/r
 - Echte Verschlüsselung der Lerndaten per PIN (PIN trennt die Profile nur im Alltag).
 - Kalender-Abgleich der Unterrichtstermine (Termine werden im Lernplan eingetragen).
 - Feste Lernskripte/Aufgabensammlungen ohne eigene Unterlagen – bewusst nicht, um keine Prüfungsinhalte zu erfinden; Inhalte entstehen aus den hochgeladenen Unterlagen.
+
+## 15. Update-Hinweis („Neu in ABIQUEST")
+
+- Nach jedem Update erscheint einmal pro Gerät ein kurzes Info-Fenster (`src/ui/UpdateInfo.tsx`), schließbar per ✕ oder „Alles klar“. Bei einer neuen Einrichtung erscheint es nicht.
+- **Regel für jedes Update:** neuen Eintrag oben in `src/changelog.ts` – nur große, spürbare Änderungen (max. 4 kurze Zeilen), alles andere über `minor: true` als „Sicherheits- und Performance-Updates“. Ein Unit-Test prüft Länge und Eindeutigkeit.

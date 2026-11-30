@@ -1,0 +1,40 @@
+/**
+ * Update-Hinweise für das Info-Fenster nach einem Update.
+ *
+ * REGEL für jedes Update: neuen Eintrag OBEN einfügen.
+ * - `id`: eindeutig, z. B. Datum + laufende Nummer („2026-11-30-1“)
+ * - `highlights`: nur die großen, spürbaren Änderungen, höchstens 4 kurze Zeilen
+ * - Kleinere Korrekturen nicht einzeln nennen – dafür `minor: true`
+ *   (wird als „Sicherheits- und Performance-Updates“ angezeigt)
+ * - Ein Update nur mit Kleinigkeiten: `highlights: []`, `minor: true`
+ */
+export interface Release { id: string; date: string; highlights: string[]; minor?: boolean }
+
+export const RELEASES: Release[] = [
+  {
+    id: '2026-11-30-1',
+    date: '30.11.2026',
+    highlights: [
+      '📑 Themen entstehen automatisch aus dem Inhaltsverzeichnis deiner Hefte',
+      '📄 Lernzettel, Zusammenfassung, Quiz und Übungsaufgaben je Thema',
+      '🎯 Schwachstellen auf der Startseite – mit Sprung zum Üben',
+      '🎤 Sprachtraining für die mündliche Prüfung, Word- und PowerPoint-Dateien',
+    ],
+    minor: true,
+  },
+];
+
+export const LATEST = RELEASES[0];
+const KEY = 'aq-seen-release';
+
+/** Welches Update-Fenster soll gezeigt werden? (null = keins) */
+export function pendingRelease(hasProfiles: boolean): Release | null {
+  let seen: string | null = null;
+  try { seen = localStorage.getItem(KEY); } catch { return null; }
+  if (seen === LATEST.id) return null;
+  // Neu eingerichtete App: nichts zeigen, nur merken
+  if (!hasProfiles) { markSeen(); return null; }
+  return LATEST;
+}
+
+export function markSeen() { try { localStorage.setItem(KEY, LATEST.id); } catch { /* egal */ } }

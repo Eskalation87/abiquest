@@ -1,6 +1,7 @@
 import { db, uid } from '../db/db';
 import type { Profile, ProfileType } from '../db/types';
 import { DEFAULT_MINUTES, ILS_PRESET_SUBJECTS, ILS_PRESET_WRITTEN, WFW_SUBJECTS } from './curriculum';
+import { markSeen } from '../changelog';
 
 async function sha256(text: string) {
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
@@ -21,6 +22,8 @@ export async function verifyPin(p: Profile, pin: string) {
 }
 
 export async function createProfile(input: { name: string; type: ProfileType; color: string; pin?: string; courseStart?: string; state?: string; abiTrack?: Profile['abiTrack']; school?: string; subjects?: string[] }) {
+  // Allererstes Profil = neue Einrichtung: kein „Neu in ABIQUEST"-Fenster zeigen
+  if ((await db.profiles.count()) === 0) markSeen();
   const id = uid();
   const p: Profile = {
     id, name: input.name.trim(), type: input.type, color: input.color, createdAt: Date.now(),

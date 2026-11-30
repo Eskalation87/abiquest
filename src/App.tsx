@@ -17,6 +17,7 @@ import Plan from './pages/Plan';
 import Materials from './pages/Materials';
 import Stats from './pages/Stats';
 import Settings from './pages/Settings';
+import { UpdateInfo } from './ui/UpdateInfo';
 
 const NAV: { id: Page; label: string; icon: string; mobile?: boolean }[] = [
   { id: 'dashboard', label: 'Start', icon: '🏠', mobile: true },
@@ -73,6 +74,7 @@ export default function App() {
   return (
     <Ctx.Provider value={{ profile, go, arg, logout, toast }}>
       {toaster}
+      <UpdateInfo />
       {/* App-Rahmen in Bildschirmhöhe: Nur der Inhalt scrollt, die Navigation ist ein normaler Teil des Layouts (kein position:fixed → kein „Schweben" auf dem iPhone). */}
       <div className="app-shell flex flex-col overflow-hidden text-slate-800 dark:text-slate-200 md:flex-row">
         <aside className="hidden h-full w-60 shrink-0 flex-col border-r border-slate-200 p-4 dark:border-white/10 md:flex">
