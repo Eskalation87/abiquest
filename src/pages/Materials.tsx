@@ -5,6 +5,7 @@ import type { Material } from '../db/types';
 import { checkAchievements } from '../domain/actions';
 import { analyzeMaterial, moveMaterial } from '../domain/assign';
 import { extractPdfText, isImage, isPdf, ocrImage, ocrPdf } from '../domain/extract';
+import { extractOffice, isDocx, isPptx } from '../domain/office';
 import { Bar, Empty } from '../ui/kit';
 import { useApp } from '../ui/state';
 
@@ -33,6 +34,9 @@ export default function Materials() {
         const r = await ocrPdf(m.blob, (p) => setJob(m.id, p));
         await db.materials.update(m.id, { text: r.text, textSource: 'ocr', needsOcr: false });
         toast(`${m.name}: Texterkennung fertig${r.truncated ? ' (erste 60 Seiten)' : ''}`);
+      } else if (isDocx(m.mime, m.name) || isPptx(m.mime, m.name)) {
+        const r = await extractOffice(m.blob, m.mime, m.name);
+        if (r) { await db.materials.update(m.id, { text: r.text, textSource: 'datei', needsOcr: false }); toast(`${m.name}: ${r.info}`); }
       } else if (isImage(m.mime, m.name)) {
         const text = await ocrImage(m.blob, (p) => setJob(m.id, p));
         await db.materials.update(m.id, { text, textSource: 'ocr', needsOcr: false });
@@ -60,7 +64,7 @@ export default function Materials() {
     checkAchievements(pid);
     for (const m of added) if (m.text) { const note = await analyzeMaterial(m.id); if (note) toast(note); }
     // PDFs automatisch auslesen (schnell); Bilder per Knopf, weil OCR länger dauert
-    for (const m of added) if (isPdf(m.mime, m.name)) await recognize(m);
+    for (const m of added) if (isPdf(m.mime, m.name) || isDocx(m.mime, m.name) || isPptx(m.mime, m.name)) await recognize(m);
   };
 
   // Bereits vorhandene Materialien einmalig auswerten (Fach erkennen, Themen aus Inhaltsverzeichnis)
@@ -82,7 +86,7 @@ export default function Materials() {
           <span className="text-3xl">📤</span><span className="text-sm font-semibold">Dateien hochladen</span><span className="muted text-xs">PDF, Fotos von Notizen und Arbeitsblättern, alte Klausuren, TXT</span>
           <input type="file" multiple accept={ACCEPT} className="hidden" onChange={(e) => { upload(e.target.files); e.target.value = ''; }} />
         </label>
-        <p className="muted text-xs">PDFs werden automatisch ausgelesen. Für Fotos und gescannte PDFs gibt es die Texterkennung (OCR). Alles läuft auf deinem Gerät – nichts wird hochgeladen. Handschrift wird nur eingeschränkt erkannt.</p>
+        <p className="muted text-xs">PDF-, Word- und PowerPoint-Dateien werden automatisch ausgelesen. Für Fotos und gescannte PDFs gibt es die Texterkennung (OCR). Alles läuft auf deinem Gerät – nichts wird hochgeladen. Handschrift wird nur eingeschränkt erkannt.</p>
       </section>
       {!mats?.length ? <Empty icon="📎" text="Noch keine Materialien." /> : mats.map((m) => {
         const job = jobs[m.id];
@@ -90,7 +94,7 @@ export default function Materials() {
         return (
           <div key={m.id} className="card space-y-2">
             <div className="flex items-center gap-3">
-              <span className="text-2xl">{isImage(m.mime, m.name) ? '🖼️' : isPdf(m.mime, m.name) ? '📕' : '📄'}</span>
+              <span className="text-2xl">{isImage(m.mime, m.name) ? '🖼️' : isPdf(m.mime, m.name) ? '📕' : isPptx(m.mime, m.name) ? '📊' : isDocx(m.mime, m.name) ? '📘' : '📄'}</span>
               <div className="min-w-0 flex-1"><div className="truncate text-sm font-semibold">{m.name}</div>
                 <div className="muted text-xs">{(m.size / 1024).toFixed(0)} KB · {m.text ? `${m.text.length.toLocaleString('de-DE')} Zeichen ${m.textSource ? srcLabel[m.textSource] : ''}` : m.needsOcr ? 'Scan – Texterkennung nötig' : 'kein Text'}</div></div>
               <button className="btn-ghost !px-2 text-xs" onClick={() => open(m.blob)}>Öffnen</button>
@@ -102,6 +106,7 @@ export default function Materials() {
             ) : null}
             <div className="flex flex-wrap gap-2">
               <select className="input !w-auto min-w-0 max-w-full flex-1 basis-40 !py-1 text-xs" value={m.subjectId ?? ''} onChange={async (e) => { await moveMaterial(m.id, e.target.value || undefined); }}><option value="">– Fach –</option>{subjects?.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
+              {(isDocx(m.mime, m.name) || isPptx(m.mime, m.name)) && !m.text && !job && <button className="btn-primary !py-1 text-xs" onClick={() => recognize(m)}>📄 Text auslesen</button>}
               {canOcr && !job && (isPdf(m.mime, m.name) && !m.needsOcr && !m.text
                 ? <button className="btn-ghost !py-1 text-xs" onClick={() => recognize(m)}>📄 Text auslesen</button>
                 : <button className={`${m.needsOcr || (isImage(m.mime, m.name) && !m.text) ? 'btn-primary' : 'btn-ghost'} !py-1 text-xs`} onClick={() => recognize(m, true)}>🔍 {m.text ? 'OCR erneut' : 'Texterkennung (OCR)'}</button>)}
