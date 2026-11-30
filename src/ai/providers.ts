@@ -1,5 +1,6 @@
 import { db } from '../db/db';
 import type { AIConfig, AITask, UsageEntry } from '../db/types';
+import { openKeys, unseal, type PlainKeys } from './secrets';
 
 export interface ChatMsg { role: 'system' | 'user' | 'assistant'; content: string }
 export interface ChatRequest {
@@ -37,6 +38,8 @@ export interface AIProvider {
   label: string;
   kind: 'external' | 'ollama' | 'proxy';
   free: boolean;
+  /** Direkt mit Schlüssel aus der App angesprochen (keine Verfügbarkeitsprüfung nötig) */
+  direct?: boolean;
   isAvailable(): Promise<boolean>;
   listModels(): Promise<string[]>;
   chat(req: ChatRequest): Promise<ChatResponse>;
@@ -114,18 +117,19 @@ function ollama(baseUrl: string): AIProvider {
 }
 
 /** Anbieter hinter dem lokalen Proxy (Schlüssel liegen nur dort). */
-function proxied(baseUrl: string, p: { id: string; label: string }): AIProvider {
+function proxied(baseUrl: string, p: { id: string; label: string }, token?: string): AIProvider {
+  const auth: Record<string, string> = token ? { 'x-abiquest-token': token } : {};
   return {
     id: p.id, label: p.label, kind: 'proxy', free: false,
     async isAvailable() {
-      try { const r = await fetch(`${baseUrl}/health`, { signal: AbortSignal.timeout(1500) }); const j = await r.json(); return !!j.providers?.includes(p.id); } catch { return false; }
+      try { const r = await fetch(`${baseUrl}/health`, { headers: auth, signal: AbortSignal.timeout(3000) }); const j = await r.json(); return !!j.providers?.includes(p.id); } catch { return false; }
     },
     async listModels() {
-      const r = await fetch(`${baseUrl}/api/models?provider=${p.id}`); if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const r = await fetch(`${baseUrl}/api/models?provider=${p.id}`, { headers: auth }); if (!r.ok) throw new Error(`HTTP ${r.status}`);
       return (await r.json()).models as string[];
     },
     async chat(req) {
-      const r = await fetch(`${baseUrl}/api/chat`, { method: 'POST', headers: { 'content-type': 'application/json' },
+      const r = await fetch(`${baseUrl}/api/chat`, { method: 'POST', headers: { 'content-type': 'application/json', ...auth },
         body: JSON.stringify({ provider: p.id, model: req.model, messages: req.messages, temperature: req.temperature }) });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
@@ -251,7 +255,7 @@ export async function geminiChat(key: string, req: ChatRequest, timeoutMsIn?: nu
   const contents = req.messages.filter((m) => m.role !== 'system').map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
   const body: GeminiPayload = { ...(sys ? { systemInstruction: { parts: [{ text: sys }] } } : {}), contents, generationConfig: { temperature: req.temperature ?? 0.6, ...(req.json ? { responseMimeType: 'application/json', responseSchema: req.json.schema } : {}) } };
   const cfg = await getAIConfig();
-  const sameKey = cfg.geminiKey === key;
+  const sameKey = (await unseal(cfg.geminiKey)) === key;
   const blocked = new Set(sameKey ? cfg.geminiBlocked ?? [] : []);
   const remembered = req.model || (sameKey ? cfg.geminiModel : undefined);
   const errors: string[] = [];
@@ -325,7 +329,7 @@ async function geminiChatClean(key: string, req: ChatRequest) {
 
 function geminiDirect(key: string): AIProvider {
   return {
-    id: 'gemini', label: 'Google Gemini (direkt, Schlüssel in der App)', kind: 'proxy', free: true,
+    id: 'gemini', label: 'Google Gemini (direkt, Schlüssel in der App)', kind: 'proxy', free: true, direct: true,
     async isAvailable() { try { return (await geminiModels(key)).length > 0; } catch { return false; } },
     listModels: () => geminiModels(key),
     chat: (req) => geminiChatClean(key, req),
@@ -339,8 +343,98 @@ export const PROXY_PROVIDERS = [
   { id: 'compatible', label: 'OpenAI-kompatibel (z. B. Groq, OpenRouter, LM Studio)' },
 ];
 
-export function allProviders(cfg: AIConfig): AIProvider[] {
-  return [external, ollama(cfg.ollamaUrl), ...PROXY_PROVIDERS.map((p) => (p.id === 'gemini' && cfg.geminiKey ? geminiDirect(cfg.geminiKey) : proxied(cfg.proxyUrl, p)))];
+/**
+ * Alle Anbieter. Mit hinterlegtem Schlüssel (entschlüsselt in `keys`) direkt aus der App,
+ * sonst über den Proxy (lokal oder Cloudflare).
+ */
+export function allProviders(cfg: AIConfig, keys: PlainKeys = {}): AIProvider[] {
+  return [external, ollama(cfg.ollamaUrl), ...PROXY_PROVIDERS.map((p) => {
+    if (p.id === 'gemini' && keys.gemini) return geminiDirect(keys.gemini);
+    if (p.id === 'anthropic' && keys.anthropic) return anthropicDirect(keys.anthropic);
+    if (p.id === 'openai' && keys.openai) return openaiDirect('openai', 'OpenAI ChatGPT (direkt, Schlüssel in der App)', 'https://api.openai.com/v1', keys.openai);
+    if (p.id === 'compatible' && cfg.compatBaseUrl) return openaiDirect('compatible', `OpenAI-kompatibel (${cfg.compatBaseUrl.replace(/^https?:\/\//, '').split('/')[0]})`, cfg.compatBaseUrl, keys.compatible ?? '', cfg.compatModel);
+    return proxied(cfg.proxyUrl, p, keys.proxyToken);
+  })];
+}
+
+/** fetch mit Zeitlimit und verständlichen Fehlern. */
+async function timedFetch(url: string, init: RequestInit, timeoutMs: number, who: string) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const r = await fetch(url, { ...init, signal: ctrl.signal });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const j: any = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      const msg = j.error?.message ?? j.message ?? `HTTP ${r.status}`;
+      if (r.status === 401 || r.status === 403) throw new Error(`${who}: Schlüssel ungültig oder ohne Berechtigung (${msg})`);
+      if (r.status === 429) throw new Error(`${who}: Limit erreicht oder Guthaben aufgebraucht (${msg})`);
+      if (r.status === 529 || r.status === 503) throw new Error(`${who}: gerade überlastet – bitte gleich erneut versuchen`);
+      throw new Error(`${who} (${r.status}): ${msg}`);
+    }
+    return j;
+  } catch (e) {
+    if (ctrl.signal.aborted) throw new Error(`${who}: Zeitüberschreitung – keine Antwort nach ${Math.round(timeoutMs / 1000)} s`);
+    if (e instanceof TypeError) throw new Error(`${who}: nicht erreichbar (Internet/Netzwerk?)`);
+    throw e;
+  } finally { clearTimeout(timer); }
+}
+
+const pick = (models: string[], task?: AITask, prefs: [RegExp, RegExp] = [/sonnet/, /haiku/]) => {
+  // Karten/Quiz: schnelleres, günstigeres Modell; Erklären/Korrigieren: stärkeres Modell
+  const fast = task === 'cards' || task === 'quiz';
+  return models.find((m) => (fast ? prefs[1] : prefs[0]).test(m)) ?? models.find((m) => prefs[0].test(m)) ?? models[0];
+};
+
+/** Anthropic Claude direkt aus dem Browser (offiziell unterstützt über den Header „direct-browser-access"). */
+function anthropicDirect(key: string): AIProvider {
+  const headers = { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true', 'content-type': 'application/json' };
+  let cache: string[] | null = null;
+  const models = async () => (cache ??= ((await timedFetch('https://api.anthropic.com/v1/models?limit=100', { headers }, 15000, 'Claude')).data ?? []).map((m: { id: string }) => m.id));
+  return {
+    id: 'anthropic', label: 'Anthropic Claude (direkt, Schlüssel in der App)', kind: 'proxy', free: false, direct: true,
+    async isAvailable() { try { return (await models()).length > 0; } catch { return false; } },
+    listModels: models,
+    async chat(req) {
+      const model = req.model || pick(await models(), req.task);
+      setAIStatus(`Frage ${model} …`);
+      const system = req.messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
+      const j = await timedFetch('https://api.anthropic.com/v1/messages', {
+        method: 'POST', headers,
+        body: JSON.stringify({ model, max_tokens: 4096, temperature: req.temperature ?? 0.6, ...(system ? { system } : {}), messages: req.messages.filter((m) => m.role !== 'system') }),
+      }, req.timeoutMs ?? (req.task ? TASK_TIMEOUT[req.task] : 45000), 'Claude').finally(() => setAIStatus(''));
+      const text = (j.content ?? []).map((c: { text?: string }) => c.text ?? '').join('');
+      if (!text) throw new Error('Claude hat keine Antwort geliefert.');
+      return { text, provider: 'anthropic', model, inTok: j.usage?.input_tokens, outTok: j.usage?.output_tokens };
+    },
+  };
+}
+
+/** OpenAI und OpenAI-kompatible Anbieter (OpenRouter, Groq, Mistral …) direkt aus dem Browser. */
+function openaiDirect(id: string, label: string, base: string, key: string, fixedModel?: string): AIProvider {
+  const headers: Record<string, string> = { 'content-type': 'application/json', ...(key ? { authorization: `Bearer ${key}` } : {}) };
+  const url = base.replace(/\/$/, '');
+  let cache: string[] | null = null;
+  const models = async () => (cache ??= ((await timedFetch(`${url}/models`, { headers }, 15000, label)).data ?? [])
+    .map((m: { id: string }) => m.id)
+    .filter((m: string) => id !== 'openai' || (/^(gpt|o\d|chatgpt)/.test(m) && !/(audio|realtime|tts|transcribe|image|search|embedding|instruct)/.test(m))));
+  return {
+    id, label, kind: 'proxy', free: false, direct: true,
+    async isAvailable() { try { return !!fixedModel || (await models()).length > 0; } catch { return false; } },
+    listModels: async () => (fixedModel ? [fixedModel] : models()),
+    async chat(req) {
+      const model = req.model || fixedModel || pick(await models(), req.task, [/^gpt-?\d(\.\d)?$|^gpt-\d+o$|^gpt-[\d.]+$/, /mini|nano/]);
+      if (!model) throw new Error(`${label}: Kein Modell angegeben.`);
+      setAIStatus(`Frage ${model} …`);
+      const j = await timedFetch(`${url}/chat/completions`, {
+        method: 'POST', headers,
+        body: JSON.stringify({ model, messages: req.messages, ...(req.temperature != null ? { temperature: req.temperature } : {}) }),
+      }, req.timeoutMs ?? (req.task ? TASK_TIMEOUT[req.task] : 45000), label).finally(() => setAIStatus(''));
+      const text = j.choices?.[0]?.message?.content ?? '';
+      if (!text) throw new Error(`${label}: keine Antwort geliefert.`);
+      return { text, provider: id, model, inTok: j.usage?.prompt_tokens, outTok: j.usage?.completion_tokens };
+    },
+  };
 }
 
 /**
@@ -350,7 +444,7 @@ export function allProviders(cfg: AIConfig): AIProvider[] {
  */
 export async function ask(req: ChatRequest): Promise<ChatResponse> {
   const cfg = await getAIConfig();
-  const provs = allProviders(cfg);
+  const provs = allProviders(cfg, await openKeys(cfg));
   const byId = (id: string) => provs.find((p) => p.id === id)!;
   let chain: { p: AIProvider; model?: string }[] = [];
   if (cfg.mode === 'external') chain = [];
@@ -368,9 +462,8 @@ export async function ask(req: ChatRequest): Promise<ChatResponse> {
     if (!p || p.kind === 'external') break;
     if (tried.has(p.id)) continue;
     tried.add(p.id);
-    // Gemini mit Schlüssel immer direkt versuchen, damit eine echte Fehlermeldung sichtbar wird.
-    const direct = p.id === 'gemini' && !!cfg.geminiKey;
-    if (cfg.mode === 'auto' && !direct && !(await p.isAvailable())) continue;
+    // Anbieter mit Schlüssel in der App immer direkt versuchen, damit eine echte Fehlermeldung sichtbar wird.
+    if (cfg.mode === 'auto' && !p.direct && !(await p.isAvailable())) continue;
     try {
       const res = await p.chat({ ...req, model });
       await logUsage({ at: Date.now(), provider: p.id, model: res.model, ok: true, inTok: res.inTok, outTok: res.outTok });

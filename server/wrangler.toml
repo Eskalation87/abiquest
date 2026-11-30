@@ -1,0 +1,8 @@
+# Optional für die Einrichtung per Kommandozeile (npx wrangler deploy) – sonst Code im Cloudflare-Dashboard einfügen.
+name = "abiquest-proxy"
+main = "cloudflare-worker.js"
+compatibility_date = "2026-01-01"
+
+[vars]
+ALLOWED_ORIGINS = "https://eskalation87.github.io"
+# Secrets NICHT hier eintragen, sondern: npx wrangler secret put ACCESS_TOKEN (bzw. GEMINI_API_KEY …)

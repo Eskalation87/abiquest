@@ -164,6 +164,17 @@ export interface AIConfig {
   geminiModel?: string;
   /** Modelle, die für diesen Schlüssel dauerhaft nicht verfügbar sind. */
   geminiBlocked?: string[];
+  /** Weitere API-Schlüssel – verschlüsselt gespeichert („enc:…", siehe ai/secrets.ts) */
+  anthropicKey?: string;
+  openaiKey?: string;
+  compatKey?: string;
+  /** OpenAI-kompatibler Anbieter, z. B. https://openrouter.ai/api/v1 */
+  compatBaseUrl?: string;
+  compatModel?: string;
+  /** Zugangs-Token für den eigenen Proxy (Cloudflare-Worker), verschlüsselt */
+  proxyToken?: string;
+  /** Eigene Preise in € je 1 Mio. Tokens (Eingabe/Ausgabe) je Anbieter – für die Kostenanzeige */
+  prices?: Record<string, { in: number; out: number }>;
   usage: UsageEntry[];
 }
 export type AITask = 'explain' | 'quiz' | 'grade' | 'cards';

@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/db';
 import type { AIConfig, AITask } from '../db/types';
-import { allProviders, cleanKey, DEFAULT_AI, EXTERNAL_TARGETS, geminiChat, saveAIConfig, setAIStatus } from '../ai/providers';
+import { allProviders, cleanKey, DEFAULT_AI, EXTERNAL_TARGETS, saveAIConfig, setAIStatus, type AIProvider } from '../ai/providers';
+import { isSealed, openKeys, seal } from '../ai/secrets';
 import { deleteProfile, downloadJson, exportProfile, importProfile, restoreSnapshot, takeSnapshot, validateBackup } from '../domain/backup';
 import { hashPin } from '../domain/profiles';
 import { buildReport } from '../domain/report';
@@ -52,18 +53,20 @@ function AISettings() {
   const [models, setModels] = useState<Record<string, string[]>>({});
   const set = (p: Partial<AIConfig>) => saveAIConfig(p);
 
+  const [provs, setProvs] = useState<AIProvider[]>([]);
   const check = async () => {
     if (!cfg) return;
-    for (const p of allProviders(cfg)) {
+    const list = allProviders(cfg, await openKeys(cfg));
+    setProvs(list);
+    for (const p of list) {
       setStatus((s) => ({ ...s, [p.id]: 'checking' }));
       const ok = await p.isAvailable();
       setStatus((s) => ({ ...s, [p.id]: ok }));
       if (ok) p.listModels().then((m) => setModels((x) => ({ ...x, [p.id]: m }))).catch(() => {});
     }
   };
-  useEffect(() => { if (cfg) check(); }, [cfg?.proxyUrl, cfg?.ollamaUrl, cfg?.geminiKey]);
+  useEffect(() => { if (cfg) check(); }, [cfg?.proxyUrl, cfg?.ollamaUrl, cfg?.geminiKey, cfg?.anthropicKey, cfg?.openaiKey, cfg?.compatKey, cfg?.compatBaseUrl]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!cfg) return null;
-  const provs = allProviders(cfg);
   const usage = cfg.usage;
   const tokens = usage.reduce((a, u) => a + (u.inTok ?? 0) + (u.outTok ?? 0), 0);
 
@@ -92,11 +95,11 @@ function AISettings() {
           <div><label className="label">Standardmodell</label><select className="input" value={cfg.selectedModel} onChange={(e) => set({ selectedModel: e.target.value })}><option value="">Anbieter-Standard</option>{models[cfg.selectedProvider].map((m) => <option key={m}>{m}</option>)}</select></div>
         )}
         <div className="grid gap-3 sm:grid-cols-2">
-          <div><label className="label">Proxy-Adresse</label><input className="input" defaultValue={cfg.proxyUrl} onBlur={(e) => set({ proxyUrl: e.target.value.replace(/\/$/, '') })} /></div>
+          <div><label className="label">Proxy-Adresse (lokal oder Cloudflare)</label><input className="input" defaultValue={cfg.proxyUrl} autoCapitalize="off" autoCorrect="off" onBlur={(e) => set({ proxyUrl: e.target.value.trim().replace(/\/$/, '') })} /></div>
+          <div><label className="label">Proxy-Zugangs-Token</label><input className="input" type="text" autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} placeholder={cfg.proxyToken ? '•••••• gespeichert' : 'nur für Cloudflare-Worker'} onBlur={async (e) => { const v = e.target.value.trim(); if (v) { await set({ proxyToken: await seal(v) }); e.target.value = ''; check(); } }} /></div>
           <div><label className="label">Ollama-Adresse</label><input className="input" defaultValue={cfg.ollamaUrl} onBlur={(e) => set({ ollamaUrl: e.target.value.replace(/\/$/, '') })} /></div>
         </div>
-        <GeminiKey cfg={cfg} onSaved={check} />
-        <p className="muted text-xs">🔐 Schlüssel für Claude/OpenAI gehören weiterhin in <code>server/.env</code> des lokalen Proxys (<code>npm run proxy</code>).</p>
+        <KeysSection cfg={cfg} onSaved={check} />
       </section>
 
       <section className="card space-y-2">
@@ -112,7 +115,8 @@ function AISettings() {
 
       <section className="card space-y-2">
         <div className="flex items-center justify-between"><h2 className="h2">Nutzung & Fehler</h2><button className="text-xs text-slate-400" onClick={() => set({ usage: [] })}>leeren</button></div>
-        <p className="muted text-xs">{usage.filter((u) => u.ok).length} erfolgreiche Anfragen · {usage.filter((u) => !u.ok).length} Fehler · {tokens.toLocaleString('de-DE')} Tokens. Kosten hängen vom Tarif des Anbieters ab – im Kostenlos- und Extern-Modus fallen keine an.</p>
+        <p className="muted text-xs">Gesamt: {usage.filter((u) => u.ok).length} erfolgreiche Anfragen · {usage.filter((u) => !u.ok).length} Fehler · {tokens.toLocaleString('de-DE')} Tokens. Im Extern-Modus (Kopieren) und mit Ollama fallen keine API-Kosten an.</p>
+        <UsageCosts cfg={cfg} />
         <div className="max-h-48 space-y-1 overflow-y-auto text-xs">{usage.slice(0, 50).map((u, i) => (
           <div key={i} className={`rounded p-1.5 ${u.ok ? 'bg-slate-50 dark:bg-white/5' : 'bg-red-500/10 text-red-500'}`}>{new Date(u.at).toLocaleString('de-DE')} · {u.provider}/{u.model} {u.ok ? `· ${(u.inTok ?? 0) + (u.outTok ?? 0)} Tok.` : `· ${u.error}`}</div>
         ))}</div>
@@ -122,34 +126,129 @@ function AISettings() {
 }
 
 
-function GeminiKey({ cfg, onSaved }: { cfg: AIConfig; onSaved: () => void }) {
-  const [val, setVal] = useState(cfg.geminiKey ?? '');
+type KeyProvider = 'gemini' | 'anthropic' | 'openai' | 'compatible';
+const KEY_INFO: Record<KeyProvider, { title: string; field: 'geminiKey' | 'anthropicKey' | 'openaiKey' | 'compatKey'; placeholder: string; help: string }> = {
+  gemini: { title: 'Google Gemini', field: 'geminiKey', placeholder: 'AIza…', help: 'Kostenlos über aistudio.google.com. Im kostenlosen Tarif darf Google Eingaben zur Produktverbesserung nutzen.' },
+  anthropic: { title: 'Anthropic Claude', field: 'anthropicKey', placeholder: 'sk-ant-…', help: 'Mit Guthaben über console.anthropic.com (Abrechnung nach Verbrauch; Claude Pro ist kein API-Zugang). Ausgabenlimit in der Konsole setzen.' },
+  openai: { title: 'OpenAI', field: 'openaiKey', placeholder: 'sk-…', help: 'Mit Guthaben über platform.openai.com (ChatGPT Plus ist kein API-Zugang). Ausgabenlimit setzen.' },
+  compatible: { title: 'OpenAI-kompatibel (OpenRouter, Groq, Mistral …)', field: 'compatKey', placeholder: 'Schlüssel (falls nötig)', help: 'Adresse der Schnittstelle und Modellname angeben, z. B. https://openrouter.ai/api/v1. Manche Anbieter haben kostenlose Modelle.' },
+};
+
+/** Bereich für API-Schlüssel: verschlüsselt speichern und sofort testen. */
+function KeysSection({ cfg, onSaved }: { cfg: AIConfig; onSaved: () => void }) {
+  const [open, setOpen] = useState<KeyProvider | null>(null);
+  // Ältere Versionen speicherten den Gemini-Schlüssel unverschlüsselt → einmalig verschlüsseln
+  useEffect(() => { if (cfg.geminiKey && !isSealed(cfg.geminiKey)) seal(cfg.geminiKey).then((v) => { if (v !== cfg.geminiKey) void saveAIConfig({ geminiKey: v }); }); }, [cfg.geminiKey]);
+  return (
+    <div className="space-y-2">
+      <div className="label">API-Schlüssel (optional)</div>
+      {(Object.keys(KEY_INFO) as KeyProvider[]).map((p) => {
+        const has = !!cfg[KEY_INFO[p].field] || (p === 'compatible' && !!cfg.compatBaseUrl);
+        return (
+          <div key={p} className="rounded-xl border border-slate-200 dark:border-white/10">
+            <button className="flex w-full items-center justify-between px-3 py-2 text-left text-sm" onClick={() => setOpen(open === p ? null : p)}>
+              <span>{has ? '🔑' : '➕'} {KEY_INFO[p].title}</span><span className="muted text-xs">{has ? 'hinterlegt' : 'einrichten'} {open === p ? '▲' : '▼'}</span>
+            </button>
+            {open === p && <div className="border-t border-slate-200 p-3 dark:border-white/10"><KeyField provider={p} cfg={cfg} onSaved={onSaved} /></div>}
+          </div>
+        );
+      })}
+      <p className="muted text-xs">🔐 Schlüssel werden auf diesem Gerät verschlüsselt gespeichert (nicht exportierbarer Geräteschlüssel) und sind nicht in Sicherungen enthalten. Sie gehen nur direkt an den jeweiligen Anbieter. Wer gar keine Schlüssel auf dem Handy haben will: Proxy-Adresse eines eigenen Cloudflare-Workers eintragen (<a className="text-violet-500 underline" href="https://github.com/Eskalation87/abiquest/blob/main/docs/CLOUDFLARE.md" target="_blank" rel="noreferrer">Anleitung</a>).</p>
+    </div>
+  );
+}
+
+function KeyField({ provider, cfg, onSaved }: { provider: KeyProvider; cfg: AIConfig; onSaved: () => void }) {
+  const info = KEY_INFO[provider];
+  const [val, setVal] = useState('');
+  const [base, setBase] = useState(cfg.compatBaseUrl ?? '');
+  const [model, setModel] = useState(cfg.compatModel ?? '');
   const [state, setState] = useState<{ kind: 'idle' | 'busy' | 'ok' | 'err'; msg?: string }>({ kind: 'idle' });
   const status = useAIStatus();
+  const stored = !!cfg[info.field];
+
   const saveAndTest = async () => {
     const key = cleanKey(val);
-    if (!key) { await saveAIConfig({ geminiKey: undefined }); setState({ kind: 'idle' }); onSaved(); return; }
-    setVal(key);
     setState({ kind: 'busy' });
-    // Speichern und direkt so einstellen, dass Gemini genutzt wird.
-    await saveAIConfig({ geminiKey: key, ...(key !== cfg.geminiKey ? { geminiModel: undefined, geminiBlocked: [] } : {}), selectedProvider: 'gemini', selectedModel: '', mode: cfg.mode === 'manual' ? 'manual' : 'auto' });
+    const patch: Partial<AIConfig> = { selectedProvider: provider, selectedModel: '', mode: cfg.mode === 'manual' ? 'manual' : 'auto' };
+    if (key) patch[info.field] = await seal(key);
+    if (provider === 'gemini' && key) { patch.geminiModel = undefined; patch.geminiBlocked = []; }
+    if (provider === 'compatible') { patch.compatBaseUrl = base.trim().replace(/\/$/, '') || undefined; patch.compatModel = model.trim() || undefined; }
+    if (!key && !stored && provider !== 'compatible') { setState({ kind: 'err', msg: 'Bitte einen Schlüssel einfügen.' }); return; }
+    await saveAIConfig(patch);
+    setVal('');
     try {
-      const r = await geminiChat(key, { messages: [{ role: 'user', content: 'Antworte nur mit: OK' }], temperature: 0 }, 25000);
-      setState({ kind: 'ok', msg: `Verbunden ✓ Modell ${r.model} antwortet („${r.text.trim().slice(0, 30)}"). Modus „Automatisch" ist aktiv.` });
+      const next = { ...cfg, ...patch } as AIConfig;
+      const p = allProviders(next, await openKeys(next)).find((x) => x.id === provider);
+      if (!p?.direct) throw new Error('Anbieter konnte nicht eingerichtet werden (Adresse prüfen).');
+      const r = await p.chat({ messages: [{ role: 'user', content: 'Antworte nur mit: OK' }], temperature: 0, task: 'explain', timeoutMs: 25000 });
+      setState({ kind: 'ok', msg: `Verbunden ✓ Modell ${r.model} antwortet („${r.text.trim().slice(0, 30)}"). Modus „Automatisch" ist aktiv, ${info.title} ist Standard.` });
     } catch (e) { setState({ kind: 'err', msg: (e as Error).message }); }
     setAIStatus('');
     onSaved();
   };
+  const remove = async () => {
+    if (!confirm(`${info.title}-Schlüssel entfernen?`)) return;
+    const patch: Partial<AIConfig> = { [info.field]: undefined };
+    if (provider === 'compatible') { patch.compatBaseUrl = undefined; patch.compatModel = undefined; }
+    if (cfg.selectedProvider === provider) patch.selectedProvider = 'external';
+    await saveAIConfig(patch); setState({ kind: 'idle' }); onSaved();
+  };
   return (
-    <div>
-      <label className="label">Gemini-API-Schlüssel (kostenlos über aistudio.google.com)</label>
+    <div className="space-y-2">
+      {provider === 'compatible' && (
+        <div className="grid gap-2 sm:grid-cols-2">
+          <input className="input text-xs" placeholder="https://openrouter.ai/api/v1" value={base} onChange={(e) => setBase(e.target.value)} autoCapitalize="off" autoCorrect="off" spellCheck={false} />
+          <input className="input text-xs" placeholder="Modellname, z. B. meta-llama/…:free" value={model} onChange={(e) => setModel(e.target.value)} autoCapitalize="off" autoCorrect="off" spellCheck={false} />
+        </div>
+      )}
       <div className="flex gap-2">
-        <input className="input min-w-0 flex-1 font-mono text-xs" type="text" autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} placeholder="AIza…" value={val} onChange={(e) => setVal(e.target.value)} />
-        <button className="btn shrink-0 bg-violet-600 text-white" disabled={state.kind === 'busy'} onClick={saveAndTest}>{state.kind === 'busy' ? '⏳' : 'Speichern & testen'}</button>
+        <input className="input min-w-0 flex-1 font-mono text-xs" type="text" autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
+          placeholder={stored ? '•••••• gespeichert – zum Ersetzen neu einfügen' : info.placeholder} value={val} onChange={(e) => setVal(e.target.value)} />
+        <button className="btn shrink-0 bg-violet-600 text-white" disabled={state.kind === 'busy'} onClick={saveAndTest}>{state.kind === 'busy' ? '⏳' : stored && !val ? 'Testen' : 'Speichern & testen'}</button>
       </div>
-      {state.kind === 'busy' && <p className="muted mt-1 animate-pulse text-xs">{status || 'Verbinde …'}</p>}
-      {state.msg && <p className={`mt-1 text-xs ${state.kind === 'ok' ? 'text-emerald-500' : 'text-red-500'}`}>{state.msg}</p>}
-      <p className="muted mt-1 text-xs">Wird nur auf diesem Gerät gespeichert und direkt an Google gesendet. Kostenloser Tarif: Google darf Eingaben zur Produktverbesserung nutzen – keine privaten Dokumente senden. Leeres Feld + Speichern entfernt den Schlüssel.</p>
+      {state.kind === 'busy' && <p className="muted animate-pulse text-xs">{status || 'Verbinde …'}</p>}
+      {state.msg && <p className={`text-xs ${state.kind === 'ok' ? 'text-emerald-500' : 'text-red-500'}`}>{state.msg}</p>}
+      <p className="muted text-xs">{info.help}</p>
+      {(stored || (provider === 'compatible' && cfg.compatBaseUrl)) && <button className="text-xs text-red-500" onClick={remove}>Schlüssel entfernen</button>}
+    </div>
+  );
+}
+
+/** Nutzung und geschätzte Kosten des laufenden Monats je Anbieter (Preise selbst eintragbar). */
+function UsageCosts({ cfg }: { cfg: AIConfig }) {
+  const month = new Date(); month.setDate(1); month.setHours(0, 0, 0, 0);
+  const rows = new Map<string, { n: number; inTok: number; outTok: number; err: number }>();
+  for (const u of cfg.usage) {
+    if (u.at < month.getTime()) continue;
+    const r = rows.get(u.provider) ?? { n: 0, inTok: 0, outTok: 0, err: 0 };
+    if (u.ok) { r.n++; r.inTok += u.inTok ?? 0; r.outTok += u.outTok ?? 0; } else r.err++;
+    rows.set(u.provider, r);
+  }
+  const price = (p: string) => cfg.prices?.[p] ?? (p === 'gemini' ? { in: 0, out: 0 } : undefined);
+  const cost = (p: string, r: { inTok: number; outTok: number }) => { const pr = price(p); return pr ? (r.inTok * pr.in + r.outTok * pr.out) / 1e6 : undefined; };
+  const total = [...rows].reduce((a, [p, r]) => a + (cost(p, r) ?? 0), 0);
+  const setPrice = (p: string, k: 'in' | 'out', v: string) => saveAIConfig({ prices: { ...cfg.prices, [p]: { ...(price(p) ?? { in: 0, out: 0 }), [k]: Math.max(0, parseFloat(v.replace(',', '.')) || 0) } } });
+  if (!rows.size) return <p className="muted text-xs">Diesen Monat noch keine KI-Anfragen über eine Schnittstelle.</p>;
+  return (
+    <div className="space-y-2">
+      <div className="overflow-x-auto"><table className="w-full text-xs">
+        <thead><tr className="muted text-left"><th className="py-1">Anbieter</th><th>Anfragen</th><th>Tokens ein/aus</th><th>€ je 1 Mio. ein/aus</th><th className="text-right">Kosten</th></tr></thead>
+        <tbody>{[...rows].map(([p, r]) => {
+          const c = cost(p, r);
+          return (
+            <tr key={p} className="border-t border-slate-200 dark:border-white/10">
+              <td className="py-1">{p}{r.err ? <span className="text-red-500"> · {r.err} Fehler</span> : null}</td>
+              <td>{r.n}</td>
+              <td>{r.inTok.toLocaleString('de-DE')} / {r.outTok.toLocaleString('de-DE')}</td>
+              <td><input className="input !w-14 !px-1 !py-0.5 text-xs" inputMode="decimal" defaultValue={price(p)?.in ?? ''} placeholder="–" onBlur={(e) => setPrice(p, 'in', e.target.value)} /> / <input className="input !w-14 !px-1 !py-0.5 text-xs" inputMode="decimal" defaultValue={price(p)?.out ?? ''} placeholder="–" onBlur={(e) => setPrice(p, 'out', e.target.value)} /></td>
+              <td className="text-right">{c != null ? `${c.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 4 })} €` : 'Preis eintragen'}</td>
+            </tr>
+          );
+        })}</tbody>
+      </table></div>
+      <p className="text-sm font-semibold">Geschätzt diesen Monat: {total.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €</p>
+      <p className="muted text-xs">Preise je Modell stehen auf der Preisseite des Anbieters – hier je Anbieter eintragen (€ je 1 Mio. Tokens). Gemini im kostenlosen Tarif = 0 €. Maßgeblich ist immer die Abrechnung des Anbieters.</p>
     </div>
   );
 }

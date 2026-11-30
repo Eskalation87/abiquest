@@ -8,7 +8,7 @@
 | Local-first | Alle Daten in IndexedDB (Dexie). Export/Import als JSON. |
 | KI austauschbar | Ein einheitliches `AIProvider`-Interface. Anbieter sind Adapter. |
 | Funktioniert ohne API | „Externer KI-Modus“: Anfrage mit Lernkontext kopieren → ChatGPT/Claude/Gemini im Browser öffnen → Antwort zurück einfügen. |
-| API-Schlüssel nie im Frontend | Schlüssel liegen nur in `server/.env` des optionalen lokalen Proxys. Das Frontend kennt nur die Proxy-Adresse. |
+| API-Schlüssel geschützt | Variante A (streng): Schlüssel nur im Proxy – lokal (`server/.env`) oder kostenlos als Cloudflare-Worker (`server/cloudflare-worker.js`, Anleitung `docs/CLOUDFLARE.md`, Zugangs-Token). Variante B (bequem, iPhone): Schlüssel in der App, AES-GCM-verschlüsselt mit nicht exportierbarem Geräteschlüssel (`src/ai/secrets.ts`), nie in Sicherungen. |
 | Getrennte Lernbereiche | Jeder Datensatz trägt `profileId`. Alle Zugriffe laufen über ein Repository, das immer nach `profileId` filtert. Optionale PIN pro Profil. |
 | Keine erfundenen Prüfungsinhalte | Die Struktur des Wirtschaftsfachwirts folgt der Verordnung vom 26.08.2008 (WBQ + HSQ). Inhalte für Abitur hängen vom Bundesland ab und werden pro Profil konfiguriert. |
 
@@ -158,3 +158,10 @@ Alle KI-Funktionen stützen sich auf die hochgeladenen Unterlagen (`src/domain/r
 - **Schwächen-Analyse** (`src/domain/weakness.ts`): Sicherheit je Thema aus Karteikarten-Antworten der letzten 30 Tage (neuere zählen mehr) und Quiz-Ergebnissen (je Frage 1,5-fach), je Fach zusätzlich Prüfungssimulationen. Ab 4 Antworten bewertet, unter 70 % = Schwachstelle. Anzeige auf Startseite und in der Statistik (mit Sprung zu Quiz/Lernzettel oder Tutor), Lernplan plant Schwachstellen zuerst ein, Tutor kennt die schwachen Themen.
 - **Word/PowerPoint** (`src/domain/office.ts`, fflate): Absätze, Aufzählungen, Tabellen (Zeile als „Zelle | Zelle“), Fußnoten; Folien mit Notizen als Seiten („--- Seite N ---“).
 - **Sprachtraining** (`src/ui/speech.tsx`): Spracheingabe per Web-Speech-API (🎤 in mündlicher Prüfung und Tutor; Fallback: Diktierfunktion der iPhone-Tastatur), Vorlesen per `speechSynthesis` (pro Nachricht oder automatisch). Sprache nach Fach (Englisch → en-GB, Spanisch → es-ES); Fremdsprachen-Prüfungen laufen in der Zielsprache; Diktierfehler werden bei der Bewertung nicht angerechnet.
+
+## 12. KI-Anbieter direkt, Kosten, Cloudflare-Proxy
+
+- **Direkt aus der App** (`src/ai/providers.ts`): Gemini, Anthropic Claude (Header `anthropic-dangerous-direct-browser-access`), OpenAI und OpenAI-kompatible Anbieter (OpenRouter, Groq …, Adresse + Modell frei). Je Anbieter „Speichern & testen“; Anbieter mit Schlüssel werden im Automatik-Modus ohne Vorab-Prüfung direkt gefragt. Für Karten/Quiz wird bei Claude/OpenAI ein schnelleres Modell gewählt (haiku/mini), für Erklären/Korrigieren ein stärkeres.
+- **Schlüssel-Ablage** (`src/ai/secrets.ts`): AES-GCM, Geräteschlüssel als nicht exportierbarer `CryptoKey` in IndexedDB; ältere Klartext-Schlüssel werden beim Öffnen der Einstellungen verschlüsselt.
+- **Kosten**: Nutzung des laufenden Monats je Anbieter (Anfragen, Tokens ein/aus), Preise je 1 Mio. Tokens selbst eintragbar → Euro-Schätzung; Gemini Free = 0 €.
+- **Cloudflare-Worker** (`server/cloudflare-worker.js`): gleiche Schnittstelle wie der lokale Proxy, Schutz über `ACCESS_TOKEN` (Header `x-abiquest-token`) und `ALLOWED_ORIGINS`.
