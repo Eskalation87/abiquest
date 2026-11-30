@@ -14,4 +14,6 @@
   .muted { @apply text-sm text-slate-500 dark:text-slate-400; }
 }
 .bar-anim { transition: width .8s cubic-bezier(.2,.8,.2,1); }
-body { -webkit-tap-highlight-color: transparent; }
+body { -webkit-tap-highlight-color: transparent; overscroll-behavior: none; }
+/* Volle Bildschirmhöhe; dvh berücksichtigt auf dem iPhone ein- und ausfahrende Leisten */
+.app-shell { height: 100vh; height: 100dvh; }

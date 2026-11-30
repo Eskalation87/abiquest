@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from './db/db';
 import type { Profile } from './db/types';
@@ -50,7 +50,14 @@ export default function App() {
 
   const login = (id: string) => { sessionStorage.setItem('aq-profile', id); setActiveId(id); setPage('dashboard'); };
   const logout = () => { sessionStorage.removeItem('aq-profile'); setActiveId(null); };
-  const go = (p: Page, a?: string) => { setPage(p); setArg(a); setMoreOpen(false); window.scrollTo({ top: 0 }); };
+  const mainRef = useRef<HTMLElement>(null);
+  const go = (p: Page, a?: string) => { setPage(p); setArg(a); setMoreOpen(false); mainRef.current?.scrollTo({ top: 0 }); };
+  // iOS: Nach dem Schließen der Tastatur bleibt die Seite manchmal verschoben – zurücksetzen.
+  useEffect(() => {
+    const reset = () => setTimeout(() => { if (!document.activeElement || !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) window.scrollTo(0, 0); }, 120);
+    document.addEventListener('focusout', reset);
+    return () => document.removeEventListener('focusout', reset);
+  }, []);
 
   const toaster = (
     <div className="pointer-events-none fixed inset-x-0 top-3 z-[60] flex flex-col items-center gap-2 px-3">
@@ -66,8 +73,9 @@ export default function App() {
   return (
     <Ctx.Provider value={{ profile, go, arg, logout, toast }}>
       {toaster}
-      <div className="min-h-screen text-slate-800 dark:text-slate-200 md:flex">
-        <aside className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col border-r border-slate-200 p-4 dark:border-white/10 md:flex">
+      {/* App-Rahmen in Bildschirmhöhe: Nur der Inhalt scrollt, die Navigation ist ein normaler Teil des Layouts (kein position:fixed → kein „Schweben" auf dem iPhone). */}
+      <div className="app-shell flex flex-col overflow-hidden text-slate-800 dark:text-slate-200 md:flex-row">
+        <aside className="hidden h-full w-60 shrink-0 flex-col border-r border-slate-200 p-4 dark:border-white/10 md:flex">
           <Logo />
           <nav className="mt-6 flex flex-1 flex-col gap-1">
             {NAV.map((n) => (
@@ -78,11 +86,13 @@ export default function App() {
           </nav>
           <ProfileChip profile={profile} onLogout={logout} />
         </aside>
-        <main className="mx-auto w-full max-w-5xl flex-1 px-4 pb-28 pt-4 md:px-8 md:pb-10 md:pt-8">
-          <div className="mb-4 flex items-center justify-between md:hidden"><Logo /><ProfileChip profile={profile} onLogout={logout} compact /></div>
-          <P />
+        <main ref={mainRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+          <div className="mx-auto w-full max-w-5xl px-4 pb-6 pt-[max(1rem,env(safe-area-inset-top))] md:px-8 md:pb-10 md:pt-8">
+            <div className="mb-4 flex items-center justify-between md:hidden"><Logo /><ProfileChip profile={profile} onLogout={logout} compact /></div>
+            <P />
+          </div>
         </main>
-        <nav className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t border-slate-200 bg-white/90 pb-[env(safe-area-inset-bottom)] backdrop-blur dark:border-white/10 dark:bg-[#0b0f1a]/90 md:hidden">
+        <nav className="z-40 grid shrink-0 grid-cols-5 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] dark:border-white/10 dark:bg-[#0b0f1a] md:hidden">
           {NAV.filter((n) => n.mobile).map((n) => (
             <button key={n.id} onClick={() => go(n.id)} className={`flex flex-col items-center py-2 text-[11px] ${page === n.id ? 'text-violet-500' : 'text-slate-500'}`}><span className="text-lg">{n.icon}</span>{n.label.replace('Karteikarten', 'Karten').replace('Lernbereich', 'Lernen').replace('KI-Tutor', 'Tutor')}</button>
           ))}

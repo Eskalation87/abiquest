@@ -61,7 +61,7 @@ export default function Tutor() {
   };
 
   return (
-    <div className="flex h-[calc(100vh-9rem)] flex-col md:h-[calc(100vh-4rem)]">
+    <div className="flex h-[calc(100dvh-9.5rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] flex-col md:h-[calc(100dvh-4rem)]">
       {ui}
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <h1 className="h1 mr-auto">KI-Tutor</h1>
