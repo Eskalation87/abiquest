@@ -8,6 +8,8 @@ export interface ChatRequest {
   /** Strukturierte JSON-Antwort erzwingen (Gemini: responseSchema) */
   json?: { schema: Record<string, unknown> };
   timeoutMs?: number;
+  /** Live-Text während die Antwort entsteht (Streaming, derzeit Gemini). Erhält den bisherigen Gesamttext. */
+  onDelta?: (textSoFar: string) => void;
 }
 
 /** Zeitlimit je Aufgabe: Erklärungen sollen schnell kommen, Karten/Aufgaben/Korrekturen brauchen länger. */
@@ -148,6 +150,17 @@ const statusListeners = new Set<(t: string) => void>();
 export function onAIStatus(fn: (t: string) => void) { statusListeners.add(fn); return () => { statusListeners.delete(fn); }; }
 export function setAIStatus(t: string) { statusListeners.forEach((fn) => fn(t)); }
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function geminiError(status: number, j: any): Error {
+  const r = { status };
+  const msg: string = j.error?.message ?? `HTTP ${r.status}`;
+  if (/API key not valid|API_KEY_INVALID/i.test(msg)) return Object.assign(new Error('Gemini: Schlüssel ungültig – bitte neu aus aistudio.google.com kopieren.'), { fatal: true });
+  if (r.status === 429) return Object.assign(new Error(`Kontingent erreicht (${msg.slice(0, 90)})`), { unavailable: /limit: 0\b/.test(msg), quota: true });
+  if (r.status === 503 || r.status === 500 || /high demand|overloaded|unavailable/i.test(msg)) return Object.assign(new Error('überlastet'), { overloaded: true });
+  if (r.status === 403) return Object.assign(new Error(`Gemini: Zugriff verweigert (${msg.slice(0, 160)})`), { fatal: true });
+  return Object.assign(new Error(`Gemini (${r.status}): ${msg.slice(0, 200)}`), { unavailable: r.status === 404 });
+}
+
 async function geminiFetch(key: string, path: string, init?: RequestInit, timeoutMs = 20000, outer?: AbortSignal) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
@@ -163,14 +176,7 @@ async function geminiFetch(key: string, path: string, init?: RequestInit, timeou
     if (ctrl.signal.aborted) throw new Error(`Zeitüberschreitung – keine Antwort nach ${Math.round(timeoutMs / 1000)} s`);
     throw new Error(`nicht erreichbar (Internet/Netzwerk?): ${(e as Error).message}`);
   } finally { clearTimeout(timer); }
-  if (!r.ok) {
-    const msg: string = j.error?.message ?? `HTTP ${r.status}`;
-    if (/API key not valid|API_KEY_INVALID/i.test(msg)) throw Object.assign(new Error('Gemini: Schlüssel ungültig – bitte neu aus aistudio.google.com kopieren.'), { fatal: true });
-    if (r.status === 429) throw Object.assign(new Error(`Kontingent erreicht (${msg.slice(0, 90)})`), { unavailable: /limit: 0\b/.test(msg), quota: true });
-    if (r.status === 503 || r.status === 500 || /high demand|overloaded|unavailable/i.test(msg)) throw Object.assign(new Error('überlastet'), { overloaded: true });
-    if (r.status === 403) throw Object.assign(new Error(`Gemini: Zugriff verweigert (${msg.slice(0, 160)})`), { fatal: true });
-    throw Object.assign(new Error(`Gemini (${r.status}): ${msg.slice(0, 200)}`), { unavailable: r.status === 404 });
-  }
+  if (!r.ok) throw geminiError(r.status, j);
   return j;
 }
 
@@ -243,6 +249,56 @@ async function geminiOnce(key: string, model: string, payload: GeminiPayload, ti
   return { text, provider: 'gemini', model, inTok: j.usageMetadata?.promptTokenCount, outTok: j.usageMetadata?.candidatesTokenCount };
 }
 
+/** Gemini-Antwort als Datenstrom (Server-Sent Events): Text erscheint, während er entsteht. */
+async function geminiStream(key: string, model: string, payload: GeminiPayload, timeoutMs: number, onDelta: (t: string) => void): Promise<ChatResponse> {
+  const tc = thinkingConfig(model);
+  const gc: Record<string, unknown> = { ...payload.generationConfig };
+  if (tc) gc.thinkingConfig = tc;
+  const ctrl = new AbortController();
+  // Zeitlimit bis zum ersten Zeichen, danach Pause zwischen zwei Teilstücken
+  let timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  const idle = () => { clearTimeout(timer); timer = setTimeout(() => ctrl.abort(), 30000); };
+  let text = '';
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let usage: any; let finish = '';
+  try {
+    const r = await fetch(`${GEMINI_BASE}/models/${model}:streamGenerateContent?alt=sse`, { method: 'POST', body: JSON.stringify({ ...payload, generationConfig: gc }), signal: ctrl.signal, headers: { 'content-type': 'application/json', 'x-goog-api-key': key } });
+    if (!r.ok) {
+      const e = geminiError(r.status, await r.json().catch(() => ({})));
+      if (tc && /thinking/i.test(e.message)) noThinkingCfg.add(model);
+      throw e;
+    }
+    if (!r.body) throw new Error('Streaming nicht unterstützt');
+    const reader = r.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      idle();
+      buf += dec.decode(value, { stream: true });
+      const events = buf.split(/\r?\n\r?\n/);
+      buf = events.pop() ?? '';
+      for (const ev of events) {
+        const data = ev.split(/\r?\n/).filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).join('');
+        if (!data) continue;
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        let j: any; try { j = JSON.parse(data); } catch { continue; }
+        if (j.error) throw geminiError(j.error.code ?? 500, j);
+        const part = (j.candidates?.[0]?.content?.parts ?? []).filter((x: { thought?: boolean }) => !x.thought).map((x: { text?: string }) => x.text ?? '').join('');
+        if (part) { text += part; onDelta(text); }
+        finish = j.candidates?.[0]?.finishReason ?? finish;
+        usage = j.usageMetadata ?? usage;
+      }
+    }
+  } catch (e) {
+    if (ctrl.signal.aborted) throw new Error(text ? 'Verbindung während der Antwort abgerissen' : `Zeitüberschreitung – keine Antwort nach ${Math.round(timeoutMs / 1000)} s`);
+    throw e;
+  } finally { clearTimeout(timer); }
+  if (!text) throw new Error(`keine Antwort (${finish || 'leer'})`);
+  return { text, provider: 'gemini', model, inTok: usage?.promptTokenCount, outTok: usage?.candidatesTokenCount };
+}
+
 /**
  * Gemini-Anfrage:
  * 1. Zuletzt funktionierendes Modell direkt fragen (schnell).
@@ -267,6 +323,14 @@ export async function geminiChat(key: string, req: ChatRequest, timeoutMsIn?: nu
   if (remembered && !blocked.has(remembered)) {
     try {
       setAIStatus(`Frage ${remembered} …`);
+      if (req.onDelta && !req.json) {
+        try { return await geminiStream(key, remembered, body, timeoutMs, req.onDelta); }
+        catch (e) {
+          // Streaming fehlgeschlagen (z. B. alter Browser) → einmal normal fragen, außer bei echten Fehlern
+          if ((e as { fatal?: boolean; unavailable?: boolean; quota?: boolean; overloaded?: boolean }).fatal || (e as { unavailable?: boolean }).unavailable || (e as { quota?: boolean }).quota || (e as { overloaded?: boolean }).overloaded) throw e;
+          req.onDelta('');
+        }
+      }
       return await geminiOnce(key, remembered, body, timeoutMs);
     } catch (e) {
       if ((e as { fatal?: boolean }).fatal) throw e;

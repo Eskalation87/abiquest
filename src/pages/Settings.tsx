@@ -4,7 +4,7 @@ import { db } from '../db/db';
 import type { AIConfig, AITask } from '../db/types';
 import { allProviders, cleanKey, DEFAULT_AI, EXTERNAL_TARGETS, saveAIConfig, setAIStatus, type AIProvider } from '../ai/providers';
 import { isSealed, openKeys, seal } from '../ai/secrets';
-import { deleteProfile, downloadJson, exportProfile, importProfile, restoreSnapshot, takeSnapshot, validateBackup } from '../domain/backup';
+import { deleteProfile, downloadJson, exportProfile, importProfile, restoreSnapshot, saveBackupFile, storageStatus, takeSnapshot, validateBackup } from '../domain/backup';
 import { hashPin } from '../domain/profiles';
 import { buildReport } from '../domain/report';
 import { BUNDESLAENDER } from '../domain/curriculum';
@@ -270,7 +270,9 @@ function BackupSettings() {
   const { profile, toast } = useApp();
   const snaps = useLiveQuery(() => db.snapshots.where('profileId').equals(profile.id).reverse().sortBy('at'), [profile.id]);
   const [report, setReport] = useState('');
-  const stamp = new Date().toISOString().slice(0, 10);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState<Awaited<ReturnType<typeof storageStatus>>>();
+  useEffect(() => { storageStatus().then(setStatus); }, []);
 
   const doImport = async (f?: File) => {
     if (!f) return;
@@ -288,10 +290,15 @@ function BackupSettings() {
     <div className="space-y-4">
       <section className="card space-y-3">
         <h2 className="h2">Sicherung</h2>
-        <p className="muted text-sm">Alles wird automatisch in IndexedDB gespeichert. Exportiere regelmäßig eine JSON-Datei (z. B. in iCloud/Google Drive), um Daten bei Browser-Bereinigung oder Gerätewechsel zu behalten.</p>
+        <p className="muted text-sm">Alles wird automatisch auf diesem Gerät gespeichert. Sichere zusätzlich regelmäßig eine Datei außerhalb der App – auf dem iPhone über „In Dateien sichern“ → iCloud Drive. So bleibt dein Lernstand auch bei Handywechsel oder Löschen der App erhalten.</p>
+        <ul className="space-y-1 text-sm">
+          <li>{status?.persisted ? '✅ Dauerhafter Speicher aktiv – das Gerät löscht die Daten nicht von selbst' : status?.persisted === false ? '⚠️ Dauerhafter Speicher nicht bestätigt – App über „Zum Home-Bildschirm“ installieren und regelmäßig sichern' : '…'}</li>
+          <li>{profile.lastExportAt ? `💾 Letzte Sicherung: ${new Date(profile.lastExportAt).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' })}` : '💾 Noch keine Sicherung außerhalb der App'}</li>
+          {status?.usedMB != null && <li className="muted text-xs">Belegt: {status.usedMB < 1 ? '< 1' : Math.round(status.usedMB)} MB</li>}
+        </ul>
+        <button className="btn-primary w-full sm:w-auto" disabled={busy} onClick={async () => { setBusy(true); try { if (await saveBackupFile(profile.id)) toast('✅ Sicherung gespeichert'); } catch (e) { toast('Sicherung fehlgeschlagen: ' + (e as Error).message); } finally { setBusy(false); } }}>{busy ? '⏳ Wird erstellt …' : '📤 Sicherung in Dateien / iCloud speichern'}</button>
         <div className="flex flex-wrap gap-2">
-          <button className="btn-primary" onClick={async () => downloadJson(await exportProfile(profile.id), `abiquest-${profile.name}-${stamp}.json`)}>⬇ Export (mit Dateien)</button>
-          <button className="btn-ghost" onClick={async () => downloadJson(await exportProfile(profile.id, { includeFiles: false }), `abiquest-${profile.name}-${stamp}-ohne-dateien.json`)}>⬇ Export (klein)</button>
+          <button className="btn-ghost" onClick={async () => { if (await saveBackupFile(profile.id, { includeFiles: false })) toast('✅ Kleine Sicherung gespeichert'); }}>⬇ Klein (ohne Dateien)</button>
           <button className="btn-ghost" onClick={async () => { await copy(JSON.stringify(await exportProfile(profile.id, { includeFiles: false }))); toast('Sicherung in Zwischenablage kopiert'); }}>📋 Als Text kopieren</button>
           <label className="btn-ghost cursor-pointer">⬆ Import<input type="file" accept=".json,application/json" className="hidden" onChange={(e) => doImport(e.target.files?.[0])} /></label>
         </div>

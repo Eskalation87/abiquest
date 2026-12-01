@@ -7,6 +7,7 @@ import { Bar, daysUntil, fmtDate, Stat } from '../ui/kit';
 import FocusTimer from '../ui/FocusTimer';
 import { useApp } from '../ui/state';
 import { WeakTopics } from '../ui/Weakness';
+import { BackupReminder } from '../ui/BackupReminder';
 
 export default function Dashboard() {
   const { profile, go } = useApp();
@@ -44,6 +45,8 @@ export default function Dashboard() {
         </div>
         <div className="mt-4"><Bar value={lvl.progress} color="bg-white" h="h-3" /><div className="mt-1 text-xs opacity-90">{lvl.into} / {lvl.span} XP bis Level {lvl.level + 1}</div></div>
       </div>
+
+      <BackupReminder />
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <button className="text-left" onClick={() => go('cards', 'review')}><Stat label="Fällig" value={due ?? 0} sub="Karten jetzt wiederholen" icon="🃏" /></button>

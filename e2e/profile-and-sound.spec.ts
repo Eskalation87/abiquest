@@ -55,3 +55,22 @@ test('Katzenlaut bei Antwort, in den Einstellungen abschaltbar', async ({ page }
   await expect(page.getByText('Antwort auf Und ein Zellkern?')).toBeVisible();
   expect(await meows()).toBe(before);
 });
+
+test('Tutor: Antwort per Streaming, Nachfrage-Knöpfe unter der letzten Antwort', async ({ page }) => {
+  const urls: string[] = [];
+  page.on('request', (r) => { if (r.url().includes('generativelanguage')) urls.push(r.url()); });
+  await mockGemini(page, (p) => `**Kurz & einfach:** Antwort auf ${p.trim()}`);
+  await newProfile(page, 'Sven');
+  await setGeminiKey(page);
+  await nav(page, 'Tutor');
+  await page.getByPlaceholder('Deine Frage …').fill('Was ist ein Deckungsbeitrag?');
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Antwort auf Was ist ein Deckungsbeitrag?')).toBeVisible();
+  const chips = page.getByLabel('Nachfragen');
+  await expect(chips).toHaveCount(1);
+  await chips.getByText('💡 Beispiel').click();
+  await expect(page.getByText(/Antwort auf Mach ein konkretes Beispiel dazu, gern aus Spedition/)).toBeVisible();
+  await expect(chips).toHaveCount(1); // nur unter der neuesten Antwort
+  // Ab der zweiten Frage ist das Modell bekannt → Streaming
+  expect(urls.some((u) => u.includes(':streamGenerateContent'))).toBe(true);
+});

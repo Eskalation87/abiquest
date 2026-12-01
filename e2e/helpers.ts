@@ -13,6 +13,12 @@ export async function mockGemini(page: Page, reply: (prompt: string) => string |
     prompts.push(prompt);
     const r = reply(prompt);
     const text = typeof r === 'string' ? r : JSON.stringify(r);
+    if (route.request().url().includes(':streamGenerateContent')) {
+      // Antwort in drei Teilen als Server-Sent Events
+      const cut = [0, Math.floor(text.length / 3), Math.floor((2 * text.length) / 3), text.length];
+      const body = [0, 1, 2].map((k) => `data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: text.slice(cut[k], cut[k + 1]) }] } }] })}\r\n\r\n`).join('');
+      return route.fulfill({ status: 200, headers: { 'content-type': 'text/event-stream' }, body });
+    }
     return route.fulfill({ json: { candidates: [{ content: { parts: [{ text }] } }], usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 20 } } });
   });
   return prompts;

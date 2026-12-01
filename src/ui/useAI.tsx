@@ -11,7 +11,7 @@ export function useAI() {
   const [pending, setPending] = useState<{ prompt: string; note?: string; cfg: AIConfig; resolve: (t: string | null) => void } | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const run = async (messages: ChatMsg[], task?: AITask, opts?: { json?: { schema: Record<string, unknown> } }): Promise<{ text: string; provider: string } | null> => {
+  const run = async (messages: ChatMsg[], task?: AITask, opts?: { json?: { schema: Record<string, unknown> }; onDelta?: (textSoFar: string) => void }): Promise<{ text: string; provider: string } | null> => {
     setBusy(true);
     try {
       const r = await ask({ messages, task, ...opts });

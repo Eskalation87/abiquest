@@ -3,7 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { db, uid } from '../db/db';
 import type { Chat } from '../db/types';
 import { checkAchievements } from '../domain/actions';
-import { QUICK_PROMPTS, tutorSystemPrompt } from '../ai/prompts';
+import { followUps, QUICK_PROMPTS, tutorSystemPrompt } from '../ai/prompts';
 import { Md } from '../ui/kit';
 import { formatSources, materialsFor, retrieve, sourceSummary } from '../domain/retrieval';
 import { useAI } from '../ui/useAI';
@@ -25,6 +25,8 @@ export default function Tutor() {
   const [materialId, setMaterialId] = useState<string>('');
   const [input, setInput] = useState('');
   const [showList, setShowList] = useState(false);
+  /** Antwort, die gerade entsteht (Streaming) */
+  const [live, setLive] = useState<{ text: string; at: number } | null>(null);
   const { run, busy, ui } = useAI();
   const aiStatus = useAIStatus();
   const endRef = useRef<HTMLDivElement>(null);
@@ -37,7 +39,12 @@ export default function Tutor() {
     else if (arg.startsWith('mat:')) { setSubjectId(''); setMaterialId(arg.slice(4)); setChatId(null); }
     else { setSubjectId(arg); setMaterialId(''); setChatId(null); }
   }, [arg]);
-  useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [chat?.messages.length, busy]);
+  // Neue Antwort: an ihren Anfang springen (dort steht „Kurz & einfach"), sonst ans Ende
+  useEffect(() => {
+    const last = chat?.messages.at(-1);
+    const el = last?.role === 'assistant' && !busy ? document.querySelector('[data-msg-last]') : null;
+    (el ?? endRef.current)?.scrollIntoView({ behavior: 'smooth', block: el ? 'start' : 'end' });
+  }, [chat?.messages.length, busy, !!live]);
 
   const send = async (text: string) => {
     if (!text.trim() || busy) return;
@@ -59,10 +66,17 @@ export default function Tutor() {
     const st = await loadStrengths(pid);
     const weakTopics = st.weakTopics.filter((t) => !sid || t.subjectId === sid).slice(0, 5).map((t) => t.name);
     const system = tutorSystemPrompt({ profile, subject, topics, weakCards, weakTopics, sources: found?.chunks.length ? formatSources(found.chunks) : undefined, sourcesComplete: found?.complete });
-    const r = await run([{ role: 'system', content: system }, ...c.messages.slice(-20).map((m) => ({ role: m.role, content: m.content }))], 'explain');
+    const at0 = Date.now();
+    let meowed = false;
+    const meow = () => { if (!meowed && profile.settings.catSounds !== false) { meowed = true; playMeow(catSound(at0)); } };
+    let r: Awaited<ReturnType<typeof run>>;
+    try {
+      r = await run([{ role: 'system', content: system }, ...c.messages.slice(-20).map((m) => ({ role: m.role, content: m.content }))], 'explain',
+        { onDelta: (t) => { if (t) meow(); setLive(t ? { text: t, at: at0 } : null); } });
+    } finally { setLive(null); }
     if (r) {
-      const at = Date.now();
-      if (profile.settings.catSounds !== false) playMeow(catSound(at));
+      const at = at0;
+      meow();
       c = { ...c, messages: [...c.messages, { role: 'assistant', content: r.text, at, provider: r.provider, sources: found ? sourceSummary(found.chunks) : [] }], updatedAt: Date.now() };
       await db.chats.put(c);
     }
@@ -113,7 +127,7 @@ export default function Tutor() {
           </div>
         )}
         {chat?.messages.map((m, i) => (
-          <div key={i} className={`flex items-end gap-2 ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+          <div key={i} data-msg-last={i === chat.messages.length - 1 ? '' : undefined} className={`scroll-mt-20 flex items-end gap-2 ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
             {m.role === 'assistant' && <KeetAvatar size={30} className="mb-1" />}
             <div className={`max-w-[85%] rounded-2xl px-4 py-2 ${m.role === 'user' ? 'bg-violet-600 text-white' : 'bg-white dark:bg-white/10'}`}>
               {m.role === 'assistant' && <div className="mb-1 text-xs font-semibold text-violet-500">{TUTOR_NAME}</div>}
@@ -123,15 +137,30 @@ export default function Tutor() {
                 ? <div className="mt-2 border-t border-slate-200 pt-1 text-[11px] opacity-70 dark:border-white/10">📎 Quellen: {m.sources.join(' · ')}</div>
                 : <div className="mt-2 text-[11px] opacity-60">ℹ️ Ohne Unterlagen beantwortet</div>)}
               {m.role === 'assistant' && <div className="mt-1 flex items-center gap-2 text-[10px] opacity-60"><SpeakButton text={`${catSound(m.at)} ${m.content}`} lang={langFor(subjects?.find((s) => s.id === chat?.subjectId)?.name)} />{m.provider && <span>{m.provider}</span>}</div>}
+              {m.role === 'assistant' && i === chat.messages.length - 1 && !busy && (
+                <div className="mt-2 flex flex-wrap gap-1.5" aria-label="Nachfragen">
+                  {followUps(profile.type).map(([label, text]) => <button key={label} className="rounded-full border border-violet-500/40 px-2.5 py-1 text-xs text-violet-600 hover:bg-violet-500/10 dark:text-violet-300" onClick={() => send(text)}>{label}</button>)}
+                </div>
+              )}
             </div>
           </div>
         ))}
-        {busy && <div className="muted flex animate-pulse items-center gap-2 text-sm"><KeetAvatar size={30} />{TUTOR_NAME} denkt nach …{aiStatus && <span className="ml-1 text-xs">({aiStatus})</span>}</div>}
+        {live && (
+          <div className="flex items-end justify-start gap-2" aria-live="polite">
+            <KeetAvatar size={30} className="mb-1" />
+            <div className="max-w-[85%] rounded-2xl bg-white px-4 py-2 dark:bg-white/10">
+              <div className="mb-1 text-xs font-semibold text-violet-500">{TUTOR_NAME}</div>
+              <div className="text-sm italic text-violet-400">{catSound(live.at)}</div>
+              <Md text={live.text} /><span className="ml-0.5 inline-block h-4 w-1.5 animate-pulse rounded-sm bg-violet-500 align-middle" />
+            </div>
+          </div>
+        )}
+        {busy && !live && <div className="muted flex animate-pulse items-center gap-2 text-sm"><KeetAvatar size={30} />{TUTOR_NAME} denkt nach …{aiStatus && <span className="ml-1 text-xs">({aiStatus})</span>}</div>}
         <div ref={endRef} />
       </div>
-      <div className="mt-2 flex gap-2 overflow-x-auto pb-1">
+      {!chat?.messages.length && <div className="mt-2 flex gap-2 overflow-x-auto pb-1">
         {QUICK_PROMPTS.map((q) => <button key={q} className="shrink-0 rounded-full border border-slate-300 px-3 py-1 text-xs hover:border-violet-500 dark:border-white/15" onClick={() => send(q)}>{q}</button>)}
-      </div>
+      </div>}
       <div className="mt-2 flex gap-2">
         <textarea className="input h-12 resize-none" placeholder="Deine Frage …" value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(input); } }} />
         <MicButton lang={langFor(subjects?.find((s) => s.id === (chat?.subjectId ?? subjectId))?.name)} value={input} onText={setInput} />

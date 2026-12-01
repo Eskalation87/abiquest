@@ -8,6 +8,8 @@ export interface Profile {
   pinHash?: string;
   pinSalt?: string;
   createdAt: number;
+  /** Zeitpunkt der letzten Sicherung außerhalb der App (Datei/iCloud) */
+  lastExportAt?: number;
   settings: { dailyGoalMin: number; theme: 'dark' | 'light' | 'system'; /** Katzenlaute von Prof. Dr. Keet (Standard: an) */ catSounds?: boolean };
   /** WfW: Weiterbildungsbeginn; Abitur: Bundesland */
   courseStart?: string;

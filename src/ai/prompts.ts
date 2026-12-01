@@ -76,6 +76,16 @@ export const QUICK_PROMPTS = [
   'Wie würde das in einer echten Prüfung gefragt werden?',
 ];
 
+/** Schnellknöpfe unter der letzten Antwort des Tutors: [Beschriftung, Nachricht]. */
+export function followUps(type: 'wfw' | 'abitur'): [string, string][] {
+  return [
+    ['🔄 Anders erklären', 'Erklär das bitte nochmal ganz anders – mit einem anderen Vergleich und anderen Schritten.'],
+    ['💡 Beispiel', type === 'wfw' ? 'Mach ein konkretes Beispiel dazu, gern aus Spedition oder Luftfracht.' : 'Mach ein konkretes Beispiel dazu.'],
+    ['❓ Frag mich ab', 'Frag mich dazu ab – stell mir eine Frage und löse erst nach meiner Antwort auf.'],
+    ['📝 Wie in der Prüfung?', 'Wie würde das in der Prüfung gefragt? Gib mir eine typische Aufgabe – die Lösung erst nach meiner Antwort.'],
+  ];
+}
+
 /** Karteikarten ausschließlich aus einem Textabschnitt der Unterlagen. */
 export function cardsFromTextPrompt(subject: string, source: string, text: string, n = 12) {
   return `Erstelle bis zu ${n} Karteikarten für das Fach „${subject}“ AUSSCHLIESSLICH aus dem folgenden Abschnitt meiner Unterlagen (${source}).\n` +
