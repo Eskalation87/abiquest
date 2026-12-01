@@ -104,5 +104,7 @@ test('Tutor stellt Formeln dar und erklärt Grundwissen auch ohne Unterlagen', a
   await expect(page.locator('.katex')).toHaveCount(3);
   await expect(page.getByText('$$')).toHaveCount(0);
   expect(system).toContain('Grundwissen');
+  expect(system).toContain('Kurz & einfach');
+  expect(system).toContain('Genauer');
   expect(system).toContain('LaTeX');
 });

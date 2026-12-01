@@ -14,7 +14,12 @@
   .muted { @apply text-sm text-slate-500 dark:text-slate-400; }
 }
 .bar-anim { transition: width .8s cubic-bezier(.2,.8,.2,1); }
-body { -webkit-tap-highlight-color: transparent; overscroll-behavior: none; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body { -webkit-tap-highlight-color: transparent; overscroll-behavior: none; overflow-x: hidden; }
+/* iPhone: Eingabefelder unter 16 px lösen beim Antippen einen Auto-Zoom aus, der oft „hängen" bleibt */
+@media (pointer: coarse), (hover: none), (max-width: 640px) {
+  input, textarea, select { font-size: max(16px, 1em) !important; }
+}
 /* Volle Bildschirmhöhe; dvh berücksichtigt auf dem iPhone ein- und ausfahrende Leisten */
 .app-shell { height: 100vh; height: 100dvh; }
 

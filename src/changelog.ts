@@ -12,6 +12,15 @@ export interface Release { id: string; date: string; highlights: string[]; minor
 
 export const RELEASES: Release[] = [
   {
+    id: '2026-12-01-1',
+    date: '01.12.2026',
+    highlights: [
+      '💡 Prof. Dr. Keet erklärt erst „Kurz & einfach“, danach „Genauer“',
+      '📱 iPhone: kein ungewolltes Reinzoomen mehr',
+    ],
+    minor: true,
+  },
+  {
     id: '2026-11-30-7',
     date: '30.11.2026',
     highlights: ['🐱 Prof. Dr. Keet miaut jetzt mit echtem Katzenlaut'],
