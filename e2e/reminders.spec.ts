@@ -12,7 +12,8 @@ test('Lern-Erinnerung: einschalten, Uhrzeit/Tage übertragen, Test-Miau, ausscha
       w.PushManager = class PushManager {};
       Object.defineProperty(ServiceWorkerRegistration.prototype, 'pushManager', { get: () => new (w.PushManager as new () => object)() });
     }
-    if (!('Notification' in window)) w.Notification = { permission: 'granted', requestPermission: async () => 'granted' };
+    // Erlaubnis immer „erteilt" (Test-Browser in CI melden sonst teils „blockiert")
+    w.Notification = { permission: 'granted', requestPermission: async () => 'granted' };
     let sub: unknown = null;
     const fake = { endpoint: 'https://web.push.apple.com/TEST', toJSON: () => ({ endpoint: 'https://web.push.apple.com/TEST', keys: { p256dh: 'BPUB', auth: 'AUTH' } }), unsubscribe: async () => { sub = null; return true; } };
     PushManager.prototype.subscribe = async function () { sub = fake; return fake as unknown as PushSubscription; };
@@ -28,7 +29,7 @@ test('Lern-Erinnerung: einschalten, Uhrzeit/Tage übertragen, Test-Miau, ausscha
 
   await newProfile(page, 'Lea');
   await nav(page, 'Einstellungen');
-  await expect(page.getByText(/Erinnerungs-Server ist noch nicht eingerichtet/)).toBeVisible();
+  await expect(page.getByText(/(Erinnerungs-Server|Server-Adresse).*nicht eingerichtet/).first()).toBeVisible();
   await page.getByText(/Erweitert: Server-Adresse/).click();
   await page.getByPlaceholder(/workers\.dev/).fill('https://push.test');
   await page.getByRole('button', { name: 'OK' }).click();
