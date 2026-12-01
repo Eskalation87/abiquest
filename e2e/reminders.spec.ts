@@ -6,6 +6,13 @@ test('Lern-Erinnerung: einschalten, Uhrzeit/Tage übertragen, Test-Miau, ausscha
   // Push-Dienst des Browsers simulieren (im Test gibt es keinen echten Apple/Google-Push)
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'standalone', { get: () => true }); // wie vom Home-Bildschirm geöffnet
+    // Manche Test-Browser (Chromium-Headless-Shell) haben keine Push-Unterstützung → nachbilden
+    const w = window as unknown as Record<string, unknown>;
+    if (!('PushManager' in window)) {
+      w.PushManager = class PushManager {};
+      Object.defineProperty(ServiceWorkerRegistration.prototype, 'pushManager', { get: () => new (w.PushManager as new () => object)() });
+    }
+    if (!('Notification' in window)) w.Notification = { permission: 'granted', requestPermission: async () => 'granted' };
     let sub: unknown = null;
     const fake = { endpoint: 'https://web.push.apple.com/TEST', toJSON: () => ({ endpoint: 'https://web.push.apple.com/TEST', keys: { p256dh: 'BPUB', auth: 'AUTH' } }), unsubscribe: async () => { sub = null; return true; } };
     PushManager.prototype.subscribe = async function () { sub = fake; return fake as unknown as PushSubscription; };
