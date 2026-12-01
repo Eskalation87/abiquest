@@ -11,6 +11,7 @@ import { BUNDESLAENDER } from '../domain/curriculum';
 import { copy } from '../ui/kit';
 import { useApp } from '../ui/state';
 import { playMeow } from '../ui/meow';
+import { Reminders } from '../ui/Reminders';
 import { CAT_SOUNDS } from '../ui/Keet';
 import { useAIStatus } from '../ui/useAIStatus';
 
@@ -45,6 +46,7 @@ function ProfileSettings() {
           </button>
         </div>
       </div>
+      <Reminders />
       <div><label className="label">Tagesziel (Minuten)</label><input className="input" type="number" defaultValue={profile.settings.dailyGoalMin} onBlur={(e) => up({ settings: { ...profile.settings, dailyGoalMin: +e.target.value || 30 } })} /></div>
       {profile.type === 'wfw'
         ? <div><label className="label">Weiterbildungsbeginn</label><input className="input" type="date" defaultValue={profile.courseStart} onBlur={(e) => up({ courseStart: e.target.value })} /></div>

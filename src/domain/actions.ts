@@ -1,3 +1,4 @@
+import { reportStudied } from './push';
 import { db, dayStart, uid } from '../db/db';
 import type { Card, XpKind } from '../db/types';
 import { newCardState, schedule } from './srs';
@@ -12,6 +13,7 @@ export async function awardXp(profileId: string, kind: XpKind, amount: number, r
   if (kind !== 'achievement' && !allowedToday(events, kind, Date.now(), ref)) return 0;
   if (amount <= 0) return 0;
   await db.xpEvents.add({ id: uid(), profileId, at: Date.now(), kind, amount, ref, note });
+  if (kind !== 'achievement') reportStudied();
   if (kind !== 'review') toast(`+${amount} XP · ${note ?? kind}`);
   await checkAchievements(profileId);
   return amount;

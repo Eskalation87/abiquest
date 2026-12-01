@@ -20,7 +20,16 @@ jobs:
           node-version: 22
       - run: npm ci
       - run: npm test
+      - name: Erinnerungs-Server bei Cloudflare (nur wenn eingerichtet, siehe docs/PUSH.md)
+        id: push
+        continue-on-error: true
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: bash server/deploy-push.sh
       - run: npm run build
+        env:
+          VITE_PUSH_URL: ${{ steps.push.outputs.url }}
       - name: Browser-Tests (wichtigste Abläufe, iPhone-Größe)
         run: |
           npx playwright install --with-deps chromium

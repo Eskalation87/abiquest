@@ -51,6 +51,12 @@ export default function App() {
   useEffect(() => applyTheme(profile?.settings.theme ?? 'dark'), [profile?.settings.theme]);
   useEffect(() => { if (profile) autoSnapshotIfNeeded(profile.id).catch(() => {}); }, [profile?.id]);
   useEffect(() => { if (profile && takeTourFlag(profile.id)) setTour(true); }, [profile?.id]);
+  // Aus einer Erinnerung geöffnet (?go=cards) → direkt zum Wiederholen
+  useEffect(() => {
+    if (!profile) return;
+    const q = new URLSearchParams(location.search);
+    if (q.get('go') === 'cards') { go('cards', 'review'); history.replaceState(null, '', location.pathname); }
+  }, [profile?.id]);
 
   const login = (id: string) => { sessionStorage.setItem('aq-profile', id); setActiveId(id); setPage('dashboard'); };
   const logout = () => { sessionStorage.removeItem('aq-profile'); setActiveId(null); };
